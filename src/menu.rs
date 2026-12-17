@@ -270,21 +270,25 @@ impl MenuBar {
                                         .strong(),
                                 );
                                 ui.label(
-                                    RichText::new("v0.1.0 • Décembre 2026 • abrasion66")
-                                        .size(11.5)
-                                        .color(text_muted()),
+                                    RichText::new(format!(
+                                        "v{} • {} • abrasion66",
+                                        env!("CARGO_PKG_VERSION"),
+                                        lang.entry("December 2026").label
+                                    ))
+                                    .size(11.5)
+                                    .color(text_muted()),
                                 );
                             });
                         });
                     ui.add_space(10.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new("Lecteur multimédia simple pour Linux")
+                            RichText::new(lang.entry("Simple media player for Linux").label)
                                 .size(12.5)
                                 .color(text_main()),
                         );
                         ui.label(
-                            RichText::new("Inspiré de SparkPlayer")
+                            RichText::new(lang.entry("Inspired by SparkPlayer").label)
                                 .size(12.0)
                                 .color(accent_orange()),
                         );
@@ -293,7 +297,7 @@ impl MenuBar {
                     ui.separator();
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("Bibliothèques principales :")
+                        RichText::new(lang.entry("Core libraries:").label)
                             .size(12.5)
                             .color(accent_purple())
                             .strong(),
@@ -318,7 +322,7 @@ impl MenuBar {
                     ui.vertical_centered(|ui| {
                         if ui
                             .button(
-                                RichText::new("  Fermer  ")
+                                RichText::new(format!("  {}  ", lang.entry("Close").label))
                                     .size(12.5)
                                     .color(accent_cyan())
                                     .strong(),

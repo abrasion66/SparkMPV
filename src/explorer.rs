@@ -721,6 +721,22 @@ impl ExplorerPane {
                                             .truncate(),
                                         );
                                     }
+                                    if entry_name == ".." && !self.search.active {
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "S - {}",
+                                                        lang.entry("Search").label
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(text_muted())
+                                                    .monospace(),
+                                                );
+                                            },
+                                        );
+                                    }
                                 });
                             });
                         }

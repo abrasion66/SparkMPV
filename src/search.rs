@@ -152,7 +152,7 @@ impl ExplorerSearch {
                     ui.label(RichText::new("🔍").size(11.5).color(accent_cyan()));
                     let te = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
-                            .hint_text("+mot1 mot2 -exclure")
+                            .hint_text("+expression -expression")
                             .desired_width((ui.available_width() - 28.0).max(40.0))
                             .text_color(text_main()),
                     );
