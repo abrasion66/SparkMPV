@@ -48,7 +48,7 @@ impl ExplorerSearch {
         }
         let mut out = Vec::new();
         Self::scan_dir(root, root, 0, &mut out);
-        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        out.sort_by_key(|a| a.name.to_lowercase());
         self.cached_items = out;
         self.cached_dir = Some(root.to_path_buf());
     }
@@ -57,24 +57,49 @@ impl ExplorerSearch {
         if depth > 8 || out.len() >= 5000 {
             return;
         }
-        let Ok(rd) = fs::read_dir(dir) else { return; };
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
         for entry in rd.flatten() {
-            if out.len() >= 5000 { break; }
+            if out.len() >= 5000 {
+                break;
+            }
             let path = entry.path();
             let raw = entry.file_name().to_string_lossy().to_string();
-            if raw.starts_with(46 as char) { continue; }
-            let rel_prefix = path.parent()
+            if raw.starts_with(46 as char) {
+                continue;
+            }
+            let rel_prefix = path
+                .parent()
                 .and_then(|p| p.strip_prefix(root).ok())
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_default();
             if path.is_dir() {
-                let label = if rel_prefix.is_empty() { raw } else { format!("{rel_prefix}/{raw}") };
-                out.push(DirEntryItem { name: label, path: path.clone(), is_dir: true, format_tag: None });
+                let label = if rel_prefix.is_empty() {
+                    raw
+                } else {
+                    format!("{rel_prefix}/{raw}")
+                };
+                out.push(DirEntryItem {
+                    name: label,
+                    path: path.clone(),
+                    is_dir: true,
+                    format_tag: None,
+                });
                 Self::scan_dir(root, &path, depth + 1, out);
             } else if let Some(fmt) = detect_media_format(&path) {
                 let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&raw);
-                let label = if rel_prefix.is_empty() { stem.to_string() } else { format!("{rel_prefix}/{stem}") };
-                out.push(DirEntryItem { name: label, path, is_dir: false, format_tag: Some(fmt.to_string()) });
+                let label = if rel_prefix.is_empty() {
+                    stem.to_string()
+                } else {
+                    format!("{rel_prefix}/{stem}")
+                };
+                out.push(DirEntryItem {
+                    name: label,
+                    path,
+                    is_dir: false,
+                    format_tag: Some(fmt.to_string()),
+                });
             }
         }
     }
@@ -88,17 +113,26 @@ impl ExplorerSearch {
         let mut exc = Vec::new();
         for tok in self.query.split_whitespace() {
             if let Some(r) = tok.strip_prefix(45 as char) {
-                if !r.is_empty() { exc.push(r.to_lowercase()); }
+                if !r.is_empty() {
+                    exc.push(r.to_lowercase());
+                }
             } else if let Some(r) = tok.strip_prefix(43 as char) {
-                if !r.is_empty() { inc.push(r.to_lowercase()); }
+                if !r.is_empty() {
+                    inc.push(r.to_lowercase());
+                }
             } else {
                 inc.push(tok.to_lowercase());
             }
         }
-        let res = self.cached_items.iter().filter(|item| {
-            let hay = item.name.to_lowercase();
-            !exc.iter().any(|e| hay.contains(e)) && inc.iter().all(|i| hay.contains(i))
-        }).cloned().collect();
+        let res = self
+            .cached_items
+            .iter()
+            .filter(|item| {
+                let hay = item.name.to_lowercase();
+                !exc.iter().any(|e| hay.contains(e)) && inc.iter().all(|i| hay.contains(i))
+            })
+            .cloned()
+            .collect();
         Some(res)
     }
 
@@ -130,7 +164,11 @@ impl ExplorerSearch {
                         self.ensure_cache(root);
                         changed = true;
                     }
-                    if ui.input(|i| i.key_pressed(Key::Escape)) || ui.button(RichText::new("✕").size(11.0).color(accent_red())).clicked() {
+                    if ui.input(|i| i.key_pressed(Key::Escape))
+                        || ui
+                            .button(RichText::new("✕").size(11.0).color(accent_red()))
+                            .clicked()
+                    {
                         self.close();
                         closed = true;
                     }

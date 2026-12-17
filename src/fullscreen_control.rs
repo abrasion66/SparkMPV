@@ -1,7 +1,9 @@
 use crate::config::SavedTimestamp;
 use crate::controls::{ControlAction, ControlsPane};
 use crate::lang::LangManager;
-use crate::{accent_cyan, accent_green, accent_purple, accent_red, bg_card, bg_dark, text_main, text_muted};
+use crate::{
+    accent_cyan, accent_green, accent_purple, accent_red, bg_card, bg_dark, text_main, text_muted,
+};
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Pos2, Rect, RichText, Stroke, Vec2};
 use libmpv2::Mpv;
 use std::time::{Duration, Instant};
@@ -139,17 +141,65 @@ impl FullscreenControls {
                 let arm = 3.0;
                 let st = Stroke::new(1.6_f32, icon_color);
                 // Top-left inward
-                p.line_segment([Pos2::new(c.x - s, c.y - s + arm), Pos2::new(c.x - s + arm, c.y - s + arm)], st);
-                p.line_segment([Pos2::new(c.x - s + arm, c.y - s), Pos2::new(c.x - s + arm, c.y - s + arm)], st);
+                p.line_segment(
+                    [
+                        Pos2::new(c.x - s, c.y - s + arm),
+                        Pos2::new(c.x - s + arm, c.y - s + arm),
+                    ],
+                    st,
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(c.x - s + arm, c.y - s),
+                        Pos2::new(c.x - s + arm, c.y - s + arm),
+                    ],
+                    st,
+                );
                 // Top-right inward
-                p.line_segment([Pos2::new(c.x + s, c.y - s + arm), Pos2::new(c.x + s - arm, c.y - s + arm)], st);
-                p.line_segment([Pos2::new(c.x + s - arm, c.y - s), Pos2::new(c.x + s - arm, c.y - s + arm)], st);
+                p.line_segment(
+                    [
+                        Pos2::new(c.x + s, c.y - s + arm),
+                        Pos2::new(c.x + s - arm, c.y - s + arm),
+                    ],
+                    st,
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(c.x + s - arm, c.y - s),
+                        Pos2::new(c.x + s - arm, c.y - s + arm),
+                    ],
+                    st,
+                );
                 // Bottom-left inward
-                p.line_segment([Pos2::new(c.x - s, c.y + s - arm), Pos2::new(c.x - s + arm, c.y + s - arm)], st);
-                p.line_segment([Pos2::new(c.x - s + arm, c.y + s), Pos2::new(c.x - s + arm, c.y + s - arm)], st);
+                p.line_segment(
+                    [
+                        Pos2::new(c.x - s, c.y + s - arm),
+                        Pos2::new(c.x - s + arm, c.y + s - arm),
+                    ],
+                    st,
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(c.x - s + arm, c.y + s),
+                        Pos2::new(c.x - s + arm, c.y + s - arm),
+                    ],
+                    st,
+                );
                 // Bottom-right inward
-                p.line_segment([Pos2::new(c.x + s, c.y + s - arm), Pos2::new(c.x + s - arm, c.y + s - arm)], st);
-                p.line_segment([Pos2::new(c.x + s - arm, c.y + s), Pos2::new(c.x + s - arm, c.y + s - arm)], st);
+                p.line_segment(
+                    [
+                        Pos2::new(c.x + s, c.y + s - arm),
+                        Pos2::new(c.x + s - arm, c.y + s - arm),
+                    ],
+                    st,
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(c.x + s - arm, c.y + s),
+                        Pos2::new(c.x + s - arm, c.y + s - arm),
+                    ],
+                    st,
+                );
             }
         }
 
@@ -160,8 +210,15 @@ impl FullscreenControls {
         }
     }
 
-    fn draw_progress_bar(ui: &mut egui::Ui, width: f32, pos: f64, dur: f64, is_playing: bool) -> Option<f64> {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 20.0), egui::Sense::click_and_drag());
+    fn draw_progress_bar(
+        ui: &mut egui::Ui,
+        width: f32,
+        pos: f64,
+        dur: f64,
+        is_playing: bool,
+    ) -> Option<f64> {
+        let (rect, resp) =
+            ui.allocate_exact_size(Vec2::new(width, 20.0), egui::Sense::click_and_drag());
         let ratio = if dur > 0.0 {
             (pos / dur).clamp(0.0, 1.0) as f32
         } else {
@@ -173,32 +230,50 @@ impl FullscreenControls {
         let p = ui.painter();
 
         // Fond de piste
-        p.rect_filled(track_rect, CornerRadius::same(3), Color32::from_rgb(52, 57, 78));
+        p.rect_filled(
+            track_rect,
+            CornerRadius::same(3),
+            Color32::from_rgb(52, 57, 78),
+        );
 
         // Remplissage de progression
         if ratio > 0.0 {
             let filled_w = track_rect.width() * ratio;
             let filled_rect = Rect::from_min_size(track_rect.min, Vec2::new(filled_w, track_h));
-            let fill_col = if is_playing { accent_cyan() } else { accent_purple() };
+            let fill_col = if is_playing {
+                accent_cyan()
+            } else {
+                accent_purple()
+            };
             p.rect_filled(filled_rect, CornerRadius::same(3), fill_col);
         }
 
         // Curseur circulaire
         let knob_x = track_rect.left() + track_rect.width() * ratio;
         let knob_center = Pos2::new(knob_x, rect.center().y);
-        let knob_radius = if resp.hovered() || resp.dragged() { 7.0 } else { 5.5 };
+        let knob_radius = if resp.hovered() || resp.dragged() {
+            7.0
+        } else {
+            5.5
+        };
         p.circle_filled(knob_center, knob_radius, text_main());
-        p.circle_stroke(knob_center, knob_radius, Stroke::new(1.5_f32, accent_purple()));
+        p.circle_stroke(
+            knob_center,
+            knob_radius,
+            Stroke::new(1.5_f32, accent_purple()),
+        );
 
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
 
-        if (resp.clicked() || resp.dragged()) && dur > 0.0 {
-            if let Some(pointer_pos) = resp.interact_pointer_pos() {
-                let click_ratio = ((pointer_pos.x - track_rect.left()) / track_rect.width()).clamp(0.0, 1.0) as f64;
-                return Some(click_ratio * dur);
-            }
+        if (resp.clicked() || resp.dragged())
+            && dur > 0.0
+            && let Some(pointer_pos) = resp.interact_pointer_pos()
+        {
+            let click_ratio =
+                ((pointer_pos.x - track_rect.left()) / track_rect.width()).clamp(0.0, 1.0) as f64;
+            return Some(click_ratio * dur);
         }
         None
     }
@@ -227,8 +302,14 @@ impl FullscreenControls {
         let margin_h = 24.0;
         let margin_bottom = 18.0;
         let bar_rect = Rect::from_min_max(
-            Pos2::new(screen_rect.left() + margin_h, screen_rect.bottom() - bar_height - margin_bottom),
-            Pos2::new(screen_rect.right() - margin_h, screen_rect.bottom() - margin_bottom),
+            Pos2::new(
+                screen_rect.left() + margin_h,
+                screen_rect.bottom() - bar_height - margin_bottom,
+            ),
+            Pos2::new(
+                screen_rect.right() - margin_h,
+                screen_rect.bottom() - margin_bottom,
+            ),
         );
 
         let pointer_pos = ui.input(|i| i.pointer.hover_pos());
@@ -292,10 +373,12 @@ impl FullscreenControls {
                             );
 
                             let slider_w = (ui.available_width() - 52.0).max(60.0);
-                            if let Some(new_pos) = Self::draw_progress_bar(ui, slider_w, pos, dur, is_playing) {
-                                if is_playing && dur > 0.0 {
-                                    let _ = mpv.set_property("time-pos", new_pos);
-                                }
+                            if let Some(new_pos) =
+                                Self::draw_progress_bar(ui, slider_w, pos, dur, is_playing)
+                                && is_playing
+                                && dur > 0.0
+                            {
+                                let _ = mpv.set_property("time-pos", new_pos);
                             }
 
                             ui.label(
@@ -362,72 +445,79 @@ impl FullscreenControls {
                             ui.add_space(10.0);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(title)
-                                        .size(12.5)
-                                        .strong()
-                                        .color(text_main()),
+                                    RichText::new(title).size(12.5).strong().color(text_main()),
                                 )
                                 .truncate(),
                             );
 
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if Self::draw_vector_button(
-                                    ui,
-                                    Vec2::new(30.0, 24.0),
-                                    bg_card(),
-                                    accent_cyan(),
-                                    VectorIcon::ExitFullscreen,
-                                    &lang.t("Exit Fullscreen (f)"),
-                                ) {
-                                    exit_fs = true;
-                                }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if Self::draw_vector_button(
+                                        ui,
+                                        Vec2::new(30.0, 24.0),
+                                        bg_card(),
+                                        accent_cyan(),
+                                        VectorIcon::ExitFullscreen,
+                                        &lang.t("Exit Fullscreen (f)"),
+                                    ) {
+                                        exit_fs = true;
+                                    }
 
-                                ui.add_space(6.0);
+                                    ui.add_space(6.0);
 
-                                // Bouton d'activation / désactivation de la playlist overlay
-                                let pl_label = lang.t("Playlist (p)");
-                                let pl_btn = if playlist_visible {
-                                    egui::Button::new(
-                                        RichText::new(&pl_label)
-                                            .size(11.0)
+                                    // Bouton d'activation / désactivation de la playlist overlay
+                                    let pl_label = lang.t("Playlist (p)");
+                                    let pl_btn = if playlist_visible {
+                                        egui::Button::new(
+                                            RichText::new(&pl_label)
+                                                .size(11.0)
+                                                .strong()
+                                                .color(bg_dark()),
+                                        )
+                                        .fill(accent_purple())
+                                    } else {
+                                        egui::Button::new(
+                                            RichText::new(&pl_label)
+                                                .size(11.0)
+                                                .color(accent_purple()),
+                                        )
+                                        .fill(bg_card())
+                                    };
+                                    if ui
+                                        .add_sized([92.0, 24.0], pl_btn)
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        toggle_playlist = true;
+                                    }
+
+                                    ui.add_space(8.0);
+
+                                    ui.style_mut().spacing.slider_width = 75.0;
+                                    if ui
+                                        .add(
+                                            egui::Slider::new(&mut controls.volume, 0.0..=100.0)
+                                                .show_value(false),
+                                        )
+                                        .changed()
+                                    {
+                                        let _ = mpv.set_property("volume", controls.volume);
+                                    }
+                                    let vol_tag = if controls.volume == 0.0 {
+                                        "MUTE"
+                                    } else {
+                                        "VOL"
+                                    };
+                                    ui.label(
+                                        RichText::new(vol_tag)
+                                            .size(10.0)
                                             .strong()
-                                            .color(bg_dark()),
-                                    )
-                                    .fill(accent_purple())
-                                } else {
-                                    egui::Button::new(
-                                        RichText::new(&pl_label)
-                                            .size(11.0)
-                                            .color(accent_purple()),
-                                    )
-                                    .fill(bg_card())
-                                };
-                                if ui
-                                    .add_sized([92.0, 24.0], pl_btn)
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    toggle_playlist = true;
-                                }
-
-                                ui.add_space(8.0);
-
-                                ui.style_mut().spacing.slider_width = 75.0;
-                                if ui
-                                    .add(egui::Slider::new(&mut controls.volume, 0.0..=100.0).show_value(false))
-                                    .changed()
-                                {
-                                    let _ = mpv.set_property("volume", controls.volume);
-                                }
-                                let vol_tag = if controls.volume == 0.0 { "MUTE" } else { "VOL" };
-                                ui.label(
-                                    RichText::new(vol_tag)
-                                        .size(10.0)
-                                        .strong()
-                                        .color(accent_cyan())
-                                        .monospace(),
-                                );
-                            });
+                                            .color(accent_cyan())
+                                            .monospace(),
+                                    );
+                                },
+                            );
                         });
                     });
             });

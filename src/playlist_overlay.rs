@@ -1,9 +1,7 @@
 use crate::config::AppConfig;
 use crate::lang::LangManager;
 use crate::playlist::{PlaylistAction, PlaylistPane};
-use crate::{
-    accent_green, accent_purple, accent_red, bg_card, text_main, text_muted,
-};
+use crate::{accent_green, accent_purple, accent_red, bg_card, text_main, text_muted};
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Rect, RichText, Stroke, Vec2};
 
 pub struct PlaylistOverlay {
@@ -54,8 +52,14 @@ impl PlaylistOverlay {
         let margin_bottom = 98.0; // Au-dessus de la barre de contrôles flottante
 
         let panel_rect = Rect::from_min_max(
-            egui::Pos2::new(screen_rect.right() - panel_w - margin_right, screen_rect.top() + margin_top),
-            egui::Pos2::new(screen_rect.right() - margin_right, screen_rect.bottom() - margin_bottom),
+            egui::Pos2::new(
+                screen_rect.right() - panel_w - margin_right,
+                screen_rect.top() + margin_top,
+            ),
+            egui::Pos2::new(
+                screen_rect.right() - margin_right,
+                screen_rect.bottom() - margin_bottom,
+            ),
         );
 
         let pointer_pos = ui.input(|i| i.pointer.hover_pos());
@@ -212,8 +216,8 @@ impl PlaylistOverlay {
                                             content_rect.center().y - ts_galley.size().y * 0.5,
                                         );
                                         ui.painter().galley(ts_pos, ts_galley, accent_purple());
-                                        content_rect.max.x =
-                                            (content_rect.right() - ts_w - 14.0).max(content_rect.min.x);
+                                        content_rect.max.x = (content_rect.right() - ts_w - 14.0)
+                                            .max(content_rect.min.x);
                                     }
 
                                     let title_col = if is_playing {
@@ -229,7 +233,9 @@ impl PlaylistOverlay {
                                         |ui| {
                                             ui.horizontal_centered(|ui| {
                                                 let prefix = if is_playing {
-                                                    RichText::new("▶").color(accent_green()).strong()
+                                                    RichText::new("▶")
+                                                        .color(accent_green())
+                                                        .strong()
                                                 } else {
                                                     RichText::new(format!("{:02}.", i + 1))
                                                         .color(text_muted())

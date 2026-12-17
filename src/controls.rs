@@ -2,7 +2,9 @@ use crate::config::SavedTimestamp;
 use crate::{
     accent_cyan, accent_green, accent_purple, accent_red, bg_card, bg_dark, text_main, text_muted,
 };
-use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Key, Pos2, Rect, RichText, Stroke, Vec2};
+use eframe::egui::{
+    self, Color32, CornerRadius, CursorIcon, Key, Pos2, Rect, RichText, Stroke, Vec2,
+};
 use libmpv2::Mpv;
 
 pub enum ControlAction {
@@ -73,14 +75,22 @@ impl ControlsPane {
 
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::same(6), fill);
-        if hovered { painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, fg_color.linear_multiply(0.6)), egui::StrokeKind::Inside); }
+        if hovered {
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0, fg_color.linear_multiply(0.6)),
+                egui::StrokeKind::Inside,
+            );
+        }
 
         let c = rect.center();
         let r = (size.y * 0.25).min(6.0);
 
         match icon {
             TransportIcon::Prev => {
-                let bar = Rect::from_center_size(Pos2::new(c.x - r * 0.75, c.y), Vec2::new(2.0, r * 1.9));
+                let bar =
+                    Rect::from_center_size(Pos2::new(c.x - r * 0.75, c.y), Vec2::new(2.0, r * 1.9));
                 painter.rect_filled(bar, CornerRadius::ZERO, fg_color);
                 painter.add(egui::Shape::convex_polygon(
                     vec![
@@ -125,7 +135,8 @@ impl ControlsPane {
                     fg_color,
                     Stroke::NONE,
                 ));
-                let bar = Rect::from_center_size(Pos2::new(c.x + r * 0.75, c.y), Vec2::new(2.0, r * 1.9));
+                let bar =
+                    Rect::from_center_size(Pos2::new(c.x + r * 0.75, c.y), Vec2::new(2.0, r * 1.9));
                 painter.rect_filled(bar, CornerRadius::ZERO, fg_color);
             }
             TransportIcon::Fullscreen => {
@@ -192,23 +203,34 @@ impl ControlsPane {
         let fill_w = track_rect.width() * ratio;
         if fill_w > 0.5 {
             let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, track_h));
-            let fill_col = if is_playing { accent_cyan() } else { accent_purple() };
+            let fill_col = if is_playing {
+                accent_cyan()
+            } else {
+                accent_purple()
+            };
             painter.rect_filled(fill_rect, CornerRadius::same(3), fill_col);
         }
 
         // Curseur de positionnement exact
         let knob_x = track_rect.left() + fill_w;
         let knob_center = Pos2::new(knob_x, rect.center().y);
-        let knob_radius = if resp.hovered() || resp.dragged() { 6.5 } else { 5.2 };
+        let knob_radius = if resp.hovered() || resp.dragged() {
+            6.5
+        } else {
+            5.2
+        };
         painter.circle_filled(knob_center, knob_radius, text_main());
         painter.circle_stroke(knob_center, knob_radius, Stroke::new(1.5, accent_purple()));
 
         // Interaction de recherche (seek)
-        if is_playing && dur > 0.0 && (resp.clicked() || resp.dragged()) {
-            if let Some(pointer_pos) = resp.interact_pointer_pos() {
-                let t = ((pointer_pos.x - track_rect.left()) / track_rect.width()).clamp(0.0, 1.0) as f64;
-                return Some(t * dur);
-            }
+        if is_playing
+            && dur > 0.0
+            && (resp.clicked() || resp.dragged())
+            && let Some(pointer_pos) = resp.interact_pointer_pos()
+        {
+            let t =
+                ((pointer_pos.x - track_rect.left()) / track_rect.width()).clamp(0.0, 1.0) as f64;
+            return Some(t * dur);
         }
 
         None
@@ -232,114 +254,117 @@ impl ControlsPane {
             .inner_margin(4.0)
             .show(ui, |ui| {
                 ui.vertical(|ui| {
-        ui.horizontal(|ui| {
-            // Position et durée : actives en lecture, ou mémorisées depuis timestamps.sav
-                    let (pos, dur) = if is_playing {
-                        let p: f64 = mpv.get_property("time-pos").unwrap_or(0.0);
-                        let d: f64 = mpv.get_property("duration").unwrap_or(0.0);
-                        if p == 0.0 && d == 0.0 {
-                            if let Some(ts) = preview_ts {
-                                (ts.pos, ts.duration)
+                    ui.horizontal(|ui| {
+                        // Position et durée : actives en lecture, ou mémorisées depuis timestamps.sav
+                        let (pos, dur) = if is_playing {
+                            let p: f64 = mpv.get_property("time-pos").unwrap_or(0.0);
+                            let d: f64 = mpv.get_property("duration").unwrap_or(0.0);
+                            if p == 0.0 && d == 0.0 {
+                                if let Some(ts) = preview_ts {
+                                    (ts.pos, ts.duration)
+                                } else {
+                                    (0.0, 0.0)
+                                }
                             } else {
-                                (0.0, 0.0)
+                                (p, d)
                             }
+                        } else if let Some(ts) = preview_ts {
+                            (ts.pos, ts.duration)
                         } else {
-                            (p, d)
-                        }
-                    } else if let Some(ts) = preview_ts {
-                        (ts.pos, ts.duration)
-                    } else {
-                        (0.0, 0.0)
-                    };
+                            (0.0, 0.0)
+                        };
 
-                    ui.label(
-                        RichText::new(Self::format_time(pos))
-                            .size(10.0)
-                            .color(accent_cyan())
-                            .monospace(),
-                    );
-
-                    let bar_w = (ui.available_width() - 48.0).max(60.0);
-                    if let Some(new_pos) = Self::draw_progress_bar(ui, bar_w, pos, dur, is_playing) {
-                        let _ = mpv.set_property("time-pos", new_pos);
-                    }
-
-                    ui.label(
-                        RichText::new(Self::format_time(dur))
-                            .size(10.0)
-                            .color(text_muted())
-                            .monospace(),
-                    );
-
-                            });
-        ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                    if Self::draw_transport_button(
-                        ui,
-                        Vec2::new(30.0, 24.0),
-                        TransportIcon::Prev,
-                        btn_bg,
-                        text_main(),
-                    ) {
-                        action = Some(ControlAction::Prev);
-                    }
-
-                    let (play_icon, play_bg) = if is_playing && !is_paused {
-                        (TransportIcon::Pause, accent_purple())
-                    } else {
-                        (TransportIcon::Play, accent_green())
-                    };
-                    if Self::draw_transport_button(
-                        ui,
-                        Vec2::new(38.0, 24.0),
-                        play_icon,
-                        play_bg,
-                        bg_dark(),
-                    ) {
-                        action = Some(ControlAction::TogglePause);
-                    }
-
-                    if Self::draw_transport_button(
-                        ui,
-                        Vec2::new(30.0, 24.0),
-                        TransportIcon::Stop,
-                        btn_bg,
-                        accent_red(),
-                    ) {
-                        action = Some(ControlAction::Stop);
-                    }
-
-                    if Self::draw_transport_button(
-                        ui,
-                        Vec2::new(30.0, 24.0),
-                        TransportIcon::Next,
-                        btn_bg,
-                        text_main(),
-                    ) {
-                        action = Some(ControlAction::Next);
-                    }
-
-                    // Volume compact à droite
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.style_mut().spacing.slider_width = 75.0;
-                        if ui
-                            .add(egui::Slider::new(&mut self.volume, 0.0..=100.0).show_value(false))
-                            .changed()
-                        {
-                            let _ = mpv.set_property("volume", self.volume);
-                        }
-                        let vol_lbl = if self.volume == 0.0 { "MUTE" } else { "VOL" };
                         ui.label(
-                            RichText::new(vol_lbl)
-                                .size(9.5)
-                                .strong()
+                            RichText::new(Self::format_time(pos))
+                                .size(10.0)
                                 .color(accent_cyan())
                                 .monospace(),
                         );
+
+                        let bar_w = (ui.available_width() - 48.0).max(60.0);
+                        if let Some(new_pos) =
+                            Self::draw_progress_bar(ui, bar_w, pos, dur, is_playing)
+                        {
+                            let _ = mpv.set_property("time-pos", new_pos);
+                        }
+
+                        ui.label(
+                            RichText::new(Self::format_time(dur))
+                                .size(10.0)
+                                .color(text_muted())
+                                .monospace(),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if Self::draw_transport_button(
+                            ui,
+                            Vec2::new(30.0, 24.0),
+                            TransportIcon::Prev,
+                            btn_bg,
+                            text_main(),
+                        ) {
+                            action = Some(ControlAction::Prev);
+                        }
+
+                        let (play_icon, play_bg) = if is_playing && !is_paused {
+                            (TransportIcon::Pause, accent_purple())
+                        } else {
+                            (TransportIcon::Play, accent_green())
+                        };
+                        if Self::draw_transport_button(
+                            ui,
+                            Vec2::new(38.0, 24.0),
+                            play_icon,
+                            play_bg,
+                            bg_dark(),
+                        ) {
+                            action = Some(ControlAction::TogglePause);
+                        }
+
+                        if Self::draw_transport_button(
+                            ui,
+                            Vec2::new(30.0, 24.0),
+                            TransportIcon::Stop,
+                            btn_bg,
+                            accent_red(),
+                        ) {
+                            action = Some(ControlAction::Stop);
+                        }
+
+                        if Self::draw_transport_button(
+                            ui,
+                            Vec2::new(30.0, 24.0),
+                            TransportIcon::Next,
+                            btn_bg,
+                            text_main(),
+                        ) {
+                            action = Some(ControlAction::Next);
+                        }
+
+                        // Volume compact à droite
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.style_mut().spacing.slider_width = 75.0;
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut self.volume, 0.0..=100.0)
+                                        .show_value(false),
+                                )
+                                .changed()
+                            {
+                                let _ = mpv.set_property("volume", self.volume);
+                            }
+                            let vol_lbl = if self.volume == 0.0 { "MUTE" } else { "VOL" };
+                            ui.label(
+                                RichText::new(vol_lbl)
+                                    .size(9.5)
+                                    .strong()
+                                    .color(accent_cyan())
+                                    .monospace(),
+                            );
+                        });
                     });
                 });
-            });
-
             });
         action
     }

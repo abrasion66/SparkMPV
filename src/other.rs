@@ -1,8 +1,8 @@
 use crate::lang::LangManager;
 use crate::vu_meter::VuMeter;
 use crate::{
-    accent_cyan, accent_green, accent_orange, accent_purple, bg_card, border_inactive,
-    text_main, text_muted,
+    accent_cyan, accent_green, accent_orange, accent_purple, bg_card, border_inactive, text_main,
+    text_muted,
 };
 use eframe::egui::{self, CornerRadius, CursorIcon, RichText, Stroke, Vec2};
 use libmpv2::Mpv;
@@ -227,9 +227,7 @@ impl OtherPane {
         let ch_layout: String = mpv
             .get_property("audio-params/channels")
             .unwrap_or_default();
-        let ch_count: i64 = mpv
-            .get_property("audio-params/channel-count")
-            .unwrap_or(0);
+        let ch_count: i64 = mpv.get_property("audio-params/channel-count").unwrap_or(0);
         let formatted_ch = Self::format_channels(&ch_layout, ch_count);
         if !formatted_ch.is_empty() {
             self.audio_channels = formatted_ch;
@@ -403,11 +401,11 @@ impl OtherPane {
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             ui.horizontal_centered(|ui| {
                 let bullet = if is_selected { "●" } else { "○" };
-                ui.label(
-                    RichText::new(bullet)
-                        .size(11.0)
-                        .color(if is_selected { accent } else { text_muted() }),
-                );
+                ui.label(RichText::new(bullet).size(11.0).color(if is_selected {
+                    accent
+                } else {
+                    text_muted()
+                }));
 
                 if let Some(t) = tag {
                     ui.label(
@@ -420,11 +418,11 @@ impl OtherPane {
                 }
 
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(title)
-                            .size(12.0)
-                            .color(if is_selected { text_main() } else { text_muted() }),
-                    )
+                    egui::Label::new(RichText::new(title).size(12.0).color(if is_selected {
+                        text_main()
+                    } else {
+                        text_muted()
+                    }))
                     .truncate(),
                 );
 
@@ -458,7 +456,11 @@ impl OtherPane {
         self.sync_from_mpv(mpv, lang);
 
         let is_playing = !self.last_path.is_empty();
-        let border_color = if is_focused { accent_orange() } else { border_inactive() };
+        let border_color = if is_focused {
+            accent_orange()
+        } else {
+            border_inactive()
+        };
         let border_width = if is_focused { 1.5 } else { 1.0 };
         let fill_color = ui.style().visuals.window_fill;
 
@@ -478,23 +480,47 @@ impl OtherPane {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                         let (badge, badge_col) = if is_playing && !is_paused {
-                            (format!("● {}", lang.t("Playing").to_uppercase()), accent_green())
+                            (
+                                format!("● {}", lang.t("Playing").to_uppercase()),
+                                accent_green(),
+                            )
                         } else if is_playing {
-                            (format!("❚❚ {}", lang.t("Paused").to_uppercase()), accent_purple())
+                            (
+                                format!("❚❚ {}", lang.t("Paused").to_uppercase()),
+                                accent_purple(),
+                            )
                         } else {
-                            (format!("■ {}", lang.t("Stopped").to_uppercase()), text_muted())
+                            (
+                                format!("■ {}", lang.t("Stopped").to_uppercase()),
+                                text_muted(),
+                            )
                         };
                         ui.label(RichText::new(badge).size(11.0).strong().color(badge_col));
 
                         if is_playing {
-                            Self::draw_meta_badge(ui, &lang.t("Format"), &self.file_format, accent_orange());
-                            Self::draw_meta_badge(ui, &lang.t("Video"), &self.video_codec, accent_purple());
+                            Self::draw_meta_badge(
+                                ui,
+                                &lang.t("Format"),
+                                &self.file_format,
+                                accent_orange(),
+                            );
+                            Self::draw_meta_badge(
+                                ui,
+                                &lang.t("Video"),
+                                &self.video_codec,
+                                accent_purple(),
+                            );
                             let audio_display = if self.audio_channels.is_empty() {
                                 self.audio_codec.clone()
                             } else {
                                 format!("{} • {}", self.audio_codec, self.audio_channels)
                             };
-                            Self::draw_meta_badge(ui, &lang.t("Audio"), &audio_display, accent_cyan());
+                            Self::draw_meta_badge(
+                                ui,
+                                &lang.t("Audio"),
+                                &audio_display,
+                                accent_cyan(),
+                            );
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -507,194 +533,190 @@ impl OtherPane {
                         });
                     });
 
-            // 2. Sélecteur d'onglets (Sous-titres / Audio / Chapitres) & Liste
-            if is_playing {
-                ui.add_space(6.0);
+                    // 2. Sélecteur d'onglets (Sous-titres / Audio / Chapitres) & Liste
+                    if is_playing {
+                        ui.add_space(6.0);
 
-                ui.horizontal(|ui| {
-                    let sub_active = self.active_tab == ActiveTab::Subtitles;
-                    let sub_lbl = format!(
-                        "{} ({})",
-                        lang.t("Subtitles"),
-                        self.subtitles.len()
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(sub_lbl)
-                                    .size(11.0)
-                                    .strong()
-                                    .color(if sub_active { bg_card() } else { accent_cyan() }),
-                            )
-                            .fill(if sub_active {
-                                accent_cyan()
-                            } else {
-                                bg_card()
-                            }),
-                        )
-                        .clicked()
-                    {
-                        self.active_tab = ActiveTab::Subtitles;
-                    }
+                        ui.horizontal(|ui| {
+                            let sub_active = self.active_tab == ActiveTab::Subtitles;
+                            let sub_lbl =
+                                format!("{} ({})", lang.t("Subtitles"), self.subtitles.len());
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(sub_lbl).size(11.0).strong().color(
+                                            if sub_active { bg_card() } else { accent_cyan() },
+                                        ),
+                                    )
+                                    .fill(if sub_active {
+                                        accent_cyan()
+                                    } else {
+                                        bg_card()
+                                    }),
+                                )
+                                .clicked()
+                            {
+                                self.active_tab = ActiveTab::Subtitles;
+                            }
 
-                    let aud_active = self.active_tab == ActiveTab::Audio;
-                    let aud_lbl = format!(
-                        "{} ({})",
-                        lang.t("Audio"),
-                        self.audio_tracks.len()
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(aud_lbl)
-                                    .size(11.0)
-                                    .strong()
-                                    .color(if aud_active { bg_card() } else { accent_green() }),
-                            )
-                            .fill(if aud_active {
-                                accent_green()
-                            } else {
-                                bg_card()
-                            }),
-                        )
-                        .clicked()
-                    {
-                        self.active_tab = ActiveTab::Audio;
-                    }
+                            let aud_active = self.active_tab == ActiveTab::Audio;
+                            let aud_lbl =
+                                format!("{} ({})", lang.t("Audio"), self.audio_tracks.len());
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(aud_lbl).size(11.0).strong().color(
+                                            if aud_active {
+                                                bg_card()
+                                            } else {
+                                                accent_green()
+                                            },
+                                        ),
+                                    )
+                                    .fill(if aud_active {
+                                        accent_green()
+                                    } else {
+                                        bg_card()
+                                    }),
+                                )
+                                .clicked()
+                            {
+                                self.active_tab = ActiveTab::Audio;
+                            }
 
-                    let ch_active = self.active_tab == ActiveTab::Chapters;
-                    let ch_lbl = format!(
-                        "{} ({})",
-                        lang.t("Chapters"),
-                        self.chapters.len()
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(ch_lbl)
-                                    .size(11.0)
-                                    .strong()
-                                    .color(if ch_active { bg_card() } else { accent_purple() }),
-                            )
-                            .fill(if ch_active {
-                                accent_purple()
-                            } else {
-                                bg_card()
-                            }),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        self.active_tab = ActiveTab::Chapters;
+                            let ch_active = self.active_tab == ActiveTab::Chapters;
+                            let ch_lbl =
+                                format!("{} ({})", lang.t("Chapters"), self.chapters.len());
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(ch_lbl).size(11.0).strong().color(
+                                            if ch_active {
+                                                bg_card()
+                                            } else {
+                                                accent_purple()
+                                            },
+                                        ),
+                                    )
+                                    .fill(if ch_active {
+                                        accent_purple()
+                                    } else {
+                                        bg_card()
+                                    }),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.active_tab = ActiveTab::Chapters;
+                            }
+                        });
+
+                        ui.add_space(4.0);
+
+                        let list_h = ui.available_height().max(24.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("other_tracks_scroll")
+                            .max_height(list_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| match self.active_tab {
+                                ActiveTab::Subtitles => {
+                                    if self.subtitles.is_empty() {
+                                        ui.label(
+                                            RichText::new(lang.t("Disabled"))
+                                                .size(11.5)
+                                                .color(text_muted()),
+                                        );
+                                    } else {
+                                        if Self::draw_track_row(
+                                            ui,
+                                            self.selected_sub_id == 0,
+                                            accent_cyan(),
+                                            None,
+                                            &lang.t("Disabled"),
+                                            None,
+                                        ) {
+                                            self.set_subtitle(mpv, 0);
+                                        }
+                                        ui.add_space(2.0);
+
+                                        let mut clicked_sub = None;
+                                        for s in &self.subtitles {
+                                            if Self::draw_track_row(
+                                                ui,
+                                                self.selected_sub_id == s.id,
+                                                accent_cyan(),
+                                                Some(&s.lang),
+                                                &s.title,
+                                                None,
+                                            ) {
+                                                clicked_sub = Some(s.id);
+                                            }
+                                            ui.add_space(2.0);
+                                        }
+                                        if let Some(id) = clicked_sub {
+                                            self.set_subtitle(mpv, id);
+                                        }
+                                    }
+                                }
+                                ActiveTab::Audio => {
+                                    let mut clicked_audio = None;
+                                    for a in &self.audio_tracks {
+                                        if Self::draw_track_row(
+                                            ui,
+                                            self.selected_audio_id == a.id,
+                                            accent_green(),
+                                            Some(&a.lang),
+                                            &a.title,
+                                            Some(&a.extra),
+                                        ) {
+                                            clicked_audio = Some(a.id);
+                                        }
+                                        ui.add_space(2.0);
+                                    }
+                                    if let Some(id) = clicked_audio {
+                                        self.set_audio(mpv, id);
+                                    }
+                                }
+                                ActiveTab::Chapters => {
+                                    if self.chapters.is_empty() {
+                                        ui.label(
+                                            RichText::new(lang.t("None"))
+                                                .size(11.5)
+                                                .color(text_muted()),
+                                        );
+                                    }
+                                    let mut clicked_chapter = None;
+                                    for ch in &self.chapters {
+                                        let num_tag = format!("{:02}", ch.index + 1);
+                                        let time_str = Self::format_time(ch.time_sec);
+                                        if Self::draw_track_row(
+                                            ui,
+                                            self.current_chapter == ch.index,
+                                            accent_purple(),
+                                            Some(&num_tag),
+                                            &ch.title,
+                                            Some(&time_str),
+                                        ) {
+                                            clicked_chapter = Some(ch.index);
+                                        }
+                                        ui.add_space(2.0);
+                                    }
+                                    if let Some(idx) = clicked_chapter {
+                                        self.set_chapter(mpv, idx);
+                                    }
+                                }
+                            });
                     }
                 });
-
-                ui.add_space(4.0);
-
-                let list_h = ui.available_height().max(24.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("other_tracks_scroll")
-                    .max_height(list_h)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.active_tab {
-                        ActiveTab::Subtitles => {
-                            if self.subtitles.is_empty() {
-                                ui.label(
-                                    RichText::new(lang.t("Disabled"))
-                                        .size(11.5)
-                                        .color(text_muted()),
-                                );
-                            } else {
-                                if Self::draw_track_row(
-                                    ui,
-                                    self.selected_sub_id == 0,
-                                    accent_cyan(),
-                                    None,
-                                    &lang.t("Disabled"),
-                                    None,
-                                ) {
-                                    self.set_subtitle(mpv, 0);
-                                }
-                                ui.add_space(2.0);
-
-                                let mut clicked_sub = None;
-                                for s in &self.subtitles {
-                                    if Self::draw_track_row(
-                                        ui,
-                                        self.selected_sub_id == s.id,
-                                        accent_cyan(),
-                                        Some(&s.lang),
-                                        &s.title,
-                                        None,
-                                    ) {
-                                        clicked_sub = Some(s.id);
-                                    }
-                                    ui.add_space(2.0);
-                                }
-                                if let Some(id) = clicked_sub {
-                                    self.set_subtitle(mpv, id);
-                                }
-                            }
-                        }
-                        ActiveTab::Audio => {
-                            let mut clicked_audio = None;
-                            for a in &self.audio_tracks {
-                                if Self::draw_track_row(
-                                    ui,
-                                    self.selected_audio_id == a.id,
-                                    accent_green(),
-                                    Some(&a.lang),
-                                    &a.title,
-                                    Some(&a.extra),
-                                ) {
-                                    clicked_audio = Some(a.id);
-                                }
-                                ui.add_space(2.0);
-                            }
-                            if let Some(id) = clicked_audio {
-                                self.set_audio(mpv, id);
-                            }
-                        }
-                        ActiveTab::Chapters => {
-                            if self.chapters.is_empty() {
-                                ui.label(
-                                    RichText::new(lang.t("None"))
-                                        .size(11.5)
-                                        .color(text_muted()),
-                                );
-                            }
-                            let mut clicked_chapter = None;
-                            for ch in &self.chapters {
-                                let num_tag = format!("{:02}", ch.index + 1);
-                                let time_str = Self::format_time(ch.time_sec);
-                                if Self::draw_track_row(
-                                    ui,
-                                    self.current_chapter == ch.index,
-                                    accent_purple(),
-                                    Some(&num_tag),
-                                    &ch.title,
-                                    Some(&time_str),
-                                ) {
-                                    clicked_chapter = Some(ch.index);
-                                }
-                                ui.add_space(2.0);
-                            }
-                            if let Some(idx) = clicked_chapter {
-                                self.set_chapter(mpv, idx);
-                            }
-                        }
-                    });
-            }
+                ui.add_space(6.0);
+                ui.allocate_ui(Vec2::new(ui.available_width(), vu_h), |ui| {
+                    self.vu_meter.ui(ui, mpv, is_playing, is_paused);
+                });
             });
-            ui.add_space(6.0);
-            ui.allocate_ui(Vec2::new(ui.available_width(), vu_h), |ui| {
-                self.vu_meter.ui(ui, mpv, is_playing, is_paused);
-            });
-        });
 
         let rect = frame_resp.response.rect;
         ui.input(|i| {
-            i.pointer.primary_clicked()
+            (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
                 && i.pointer.interact_pos().map_or(false, |p| rect.contains(p))
         })
     }

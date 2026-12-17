@@ -77,9 +77,7 @@ pub fn detect_media_format(path: &Path) -> Option<&'static str> {
     }
 
     // 10. MP3 (Tag ID3v2 ou frame sync MPEG Audio FF FB / FF F3 / FF F2)
-    if h.starts_with(b"ID3")
-        || (h[0] == 0xFF && (h[1] == 0xFB || h[1] == 0xF3 || h[1] == 0xF2))
-    {
+    if h.starts_with(b"ID3") || (h[0] == 0xFF && (h[1] == 0xFB || h[1] == 0xF3 || h[1] == 0xF2)) {
         return Some("MP3");
     }
 

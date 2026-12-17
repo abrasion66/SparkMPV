@@ -1,10 +1,10 @@
 use crate::lang::LangManager;
-use eframe::egui::{self, Color32, CornerRadius, PaintCallback, Rect, Pos2, TextureHandle};
+use eframe::egui::{self, Color32, CornerRadius, PaintCallback, Pos2, Rect, TextureHandle};
 use eframe::egui_glow;
 use eframe::glow::HasContext;
-use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
 use libmpv2::Mpv;
-use std::ffi::{c_void, CStr, CString};
+use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
+use std::ffi::{CStr, CString, c_void};
 use std::sync::{Arc, Mutex};
 
 type GetProcAddrArc = Arc<dyn for<'a> Fn(&'a CStr) -> *const c_void + Send + Sync>;
@@ -175,23 +175,29 @@ impl PlayerPane {
     /// Rendu pur de la surface vidéo GPU dans le cadre 3
     pub fn paint_mire(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
         painter.rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
-        if self.mire_tex.is_none() {
-            if let Ok(img) = image::load_from_memory(include_bytes!("bitmap/mir.jpeg")) {
-                let rgba = img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let color_img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                self.mire_tex = Some(ctx.load_texture("spark_mire", color_img, egui::TextureOptions::LINEAR));
-            }
+        if self.mire_tex.is_none()
+            && let Ok(img) = image::load_from_memory(include_bytes!("bitmap/mir.jpeg"))
+        {
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let color_img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+            self.mire_tex =
+                Some(ctx.load_texture("spark_mire", color_img, egui::TextureOptions::LINEAR));
         }
         if let Some(tex) = &self.mire_tex {
             let sz = tex.resolution_vec2();
             let scale = (rect.width() / sz.x.max(1.0)).min(rect.height() / sz.y.max(1.0));
             let img_rect = Rect::from_center_size(rect.center(), sz * scale);
-            painter.image(tex.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            painter.image(
+                tex.id(),
+                img_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, is_playing: bool, lang: &LangManager) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, is_playing: bool, _lang: &LangManager) {
         let avail = ui.available_size();
         let (rect, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
 
@@ -201,17 +207,17 @@ impl PlayerPane {
             ui.painter()
                 .rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
 
-            if self.mire_tex.is_none() {
-                if let Ok(img) = image::load_from_memory(include_bytes!("bitmap/mir.jpeg")) {
-                    let rgba = img.to_rgba8();
-                    let size = [rgba.width() as usize, rgba.height() as usize];
-                    let color_img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                    self.mire_tex = Some(ui.ctx().load_texture(
-                        "spark_mire",
-                        color_img,
-                        egui::TextureOptions::LINEAR,
-                    ));
-                }
+            if self.mire_tex.is_none()
+                && let Ok(img) = image::load_from_memory(include_bytes!("bitmap/mir.jpeg"))
+            {
+                let rgba = img.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let color_img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+                self.mire_tex = Some(ui.ctx().load_texture(
+                    "spark_mire",
+                    color_img,
+                    egui::TextureOptions::LINEAR,
+                ));
             }
 
             if let Some(tex) = &self.mire_tex {

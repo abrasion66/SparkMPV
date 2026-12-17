@@ -24,12 +24,12 @@ impl AppConfig {
     }
 
     fn timestamps_path() -> PathBuf {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let candidate = dir.join(&get_timestamps_path());
-                if candidate.exists() {
-                    return candidate;
-                }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            let candidate = dir.join(get_timestamps_path());
+            if candidate.exists() {
+                return candidate;
             }
         }
         PathBuf::from(&get_timestamps_path())
@@ -57,8 +57,12 @@ impl AppConfig {
                     let key = k.trim();
                     let val = v.trim();
                     match key {
-                        "language" if !val.is_empty() => { cfg.language = val.to_string(); }
-                        "theme" if !val.is_empty() => { cfg.theme = val.to_string(); }
+                        "language" if !val.is_empty() => {
+                            cfg.language = val.to_string();
+                        }
+                        "theme" if !val.is_empty() => {
+                            cfg.theme = val.to_string();
+                        }
                         "last_dir" if !val.is_empty() => {
                             let p = PathBuf::from(val);
                             if p.is_dir() {
@@ -114,10 +118,10 @@ last_dir = {}
                     let (pos_s, dur_s) = vals.split_once('|').unwrap_or((vals, "0"));
                     if let (Ok(pos), Ok(duration)) =
                         (pos_s.trim().parse::<f64>(), dur_s.trim().parse::<f64>())
+                        && pos > 1.0
+                        && !path_key.is_empty()
                     {
-                        if pos > 1.0 && !path_key.is_empty() {
-                            map.insert(path_key.to_string(), SavedTimestamp { pos, duration });
-                        }
+                        map.insert(path_key.to_string(), SavedTimestamp { pos, duration });
                     }
                 }
             }
@@ -134,9 +138,14 @@ last_dir = {}
                 lines.push(format!("{} = {:.2}|{:.2}", k, ts.pos, ts.duration));
             }
         }
-        let _ = fs::write(Self::timestamps_path(), lines.join("
-") + "
-");
+        let _ = fs::write(
+            Self::timestamps_path(),
+            lines.join(
+                "
+",
+            ) + "
+",
+        );
     }
 
     pub fn get_timestamp(&self, path: &Path) -> Option<SavedTimestamp> {
@@ -157,11 +166,14 @@ last_dir = {}
         }
         if pos >= 2.0 {
             let should_write = match self.timestamps.get(&key) {
-                Some(prev) => (prev.pos - pos).abs() >= 1.5 || (prev.duration - duration).abs() >= 1.0,
+                Some(prev) => {
+                    (prev.pos - pos).abs() >= 1.5 || (prev.duration - duration).abs() >= 1.0
+                }
                 None => true,
             };
             if should_write {
-                self.timestamps.insert(key, SavedTimestamp { pos, duration });
+                self.timestamps
+                    .insert(key, SavedTimestamp { pos, duration });
                 self.save_timestamps();
             }
         }
@@ -175,14 +187,19 @@ last_dir = {}
     }
 }
 
-impl AppConfig { pub fn set_theme(&mut self, t: impl Into<String>) { self.theme = t.into(); self.save(); } }
-
+impl AppConfig {
+    pub fn set_theme(&mut self, t: impl Into<String>) {
+        self.theme = t.into();
+        self.save();
+    }
+}
 
 fn get_timestamps_path() -> std::path::PathBuf {
     let base = std::env::var("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| {
-            let mut h = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()));
+            let mut h =
+                std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()));
             h.push(".local/share");
             h
         });
@@ -190,7 +207,78 @@ fn get_timestamps_path() -> std::path::PathBuf {
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join("timestamps.sav");
     if !file.exists() {
-        let _ = std::fs::OpenOptions::new().create(true).write(true).open(&file);
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(&file);
     }
     file
+}
+
+impl AppConfig {
+    pub fn playlist_path() -> PathBuf {
+        let base = std::env::var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                let mut h = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()));
+                h.push(".local/share");
+                h
+            });
+        let dir = base.join("sparkmpv");
+        let _ = fs::create_dir_all(&dir);
+        dir.join("playlist.sav")
+    }
+
+    pub fn save_playlist(&self, items: &[PathBuf], selected_idx: usize) {
+        let mut lines = vec![
+            String::from("# Spark-MPV Saved Playlist"),
+            format!("# selected = {}", selected_idx),
+        ];
+        for path in items {
+            let s = path.to_string_lossy();
+            if !s.is_empty() {
+                lines.push(s.to_string());
+            }
+        }
+        let _ = fs::write(
+            Self::playlist_path(),
+            lines.join(
+                "
+",
+            ) + "
+",
+        );
+    }
+
+    pub fn load_playlist() -> (Vec<PathBuf>, usize) {
+        let mut items = Vec::new();
+        let mut selected = 0usize;
+        if let Ok(content) = fs::read_to_string(Self::playlist_path()) {
+            for line in content.lines() {
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix("# selected =") {
+                    if let Ok(idx) = rest.trim().parse::<usize>() {
+                        selected = idx;
+                    }
+                    continue;
+                }
+                if line.starts_with('#') {
+                    continue;
+                }
+                let p = PathBuf::from(line);
+                if p.exists() && !items.contains(&p) {
+                    items.push(p);
+                }
+            }
+        }
+        if !items.is_empty() {
+            selected = selected.min(items.len() - 1);
+        } else {
+            selected = 0;
+        }
+        (items, selected)
+    }
 }

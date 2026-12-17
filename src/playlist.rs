@@ -1,9 +1,12 @@
 use crate::config::AppConfig;
 use crate::lang::LangManager;
 use crate::{
-    accent_cyan, accent_green, accent_orange, accent_purple, accent_red, bg_card, border_inactive, text_main, text_muted,
+    accent_cyan, accent_green, accent_orange, accent_purple, accent_red, bg_card, border_inactive,
+    text_main, text_muted,
 };
-use eframe::egui::{self, Color32, CornerRadius, CursorIcon, InputState, Key, RichText, Stroke, Vec2};
+use eframe::egui::{
+    self, Color32, CornerRadius, CursorIcon, InputState, Key, RichText, Stroke, Vec2,
+};
 use std::path::{Path, PathBuf};
 
 pub enum PlaylistAction {
@@ -125,7 +128,11 @@ impl PlaylistPane {
         );
 
         let is_selected = is_focused || drag_hover;
-        let border_color = if is_selected { accent_purple() } else { border_inactive() };
+        let border_color = if is_selected {
+            accent_purple()
+        } else {
+            border_inactive()
+        };
         let border_width = if is_selected { 1.5 } else { 1.0 };
         let fill_color = ui.style().visuals.window_fill;
 
@@ -141,7 +148,11 @@ impl PlaylistPane {
                         RichText::new(&title)
                             .size(12.5)
                             .strong()
-                            .color(if is_selected { accent_purple() } else { text_main() }),
+                            .color(if is_selected {
+                                accent_purple()
+                            } else {
+                                text_main()
+                            }),
                     );
                     ui.add_space(6.0);
                     let sim_btn = egui::Button::new(
@@ -176,7 +187,8 @@ impl PlaylistPane {
                     }
 
                     let add_btn = egui::Button::new(
-                        RichText::new(format!("+ {}", lang.t("Add Folder (a)"))).color(accent_cyan()),
+                        RichText::new(format!("+ {}", lang.t("Add Folder (a)")))
+                            .color(accent_cyan()),
                     );
                     if ui
                         .add(add_btn)
@@ -249,7 +261,8 @@ impl PlaylistPane {
                             };
 
                             if row_bg != Color32::TRANSPARENT {
-                                ui.painter().rect_filled(rect, CornerRadius::same(4), row_bg);
+                                ui.painter()
+                                    .rect_filled(rect, CornerRadius::same(4), row_bg);
                             }
                             if is_selected {
                                 ui.painter().rect_stroke(
@@ -273,8 +286,11 @@ impl PlaylistPane {
                             );
                             if remove_resp.hovered() {
                                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                                ui.painter()
-                                    .rect_filled(remove_rect, CornerRadius::same(3), bg_card());
+                                ui.painter().rect_filled(
+                                    remove_rect,
+                                    CornerRadius::same(3),
+                                    bg_card(),
+                                );
                             }
                             ui.painter().text(
                                 remove_rect.center(),
@@ -296,10 +312,13 @@ impl PlaylistPane {
                             if let Some(ts) = saved_ts {
                                 let time_str = Self::format_time(ts.pos);
                                 let font_id = egui::FontId::monospace(10.5);
-                                let color = if is_playing { accent_green() } else { accent_cyan() };
-                                let galley = ui.fonts_mut(|f| {
-                                    f.layout_no_wrap(time_str, font_id, color)
-                                });
+                                let color = if is_playing {
+                                    accent_green()
+                                } else {
+                                    accent_cyan()
+                                };
+                                let galley =
+                                    ui.fonts_mut(|f| f.layout_no_wrap(time_str, font_id, color));
                                 let text_w = galley.size().x;
                                 let text_pos = egui::pos2(
                                     right_limit - text_w,
@@ -312,7 +331,10 @@ impl PlaylistPane {
                             // 3. Numéro de place + nom de fichier sans extension
                             let content_rect = egui::Rect::from_min_max(
                                 egui::pos2(remove_rect.right() + 6.0, rect.top() + 2.0),
-                                egui::pos2(right_limit.max(remove_rect.right() + 30.0), rect.bottom() - 2.0),
+                                egui::pos2(
+                                    right_limit.max(remove_rect.right() + 30.0),
+                                    rect.bottom() - 2.0,
+                                ),
                             );
 
                             ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
@@ -337,7 +359,6 @@ impl PlaylistPane {
                                     );
                                 });
                             });
-
                         }
 
                         if let Some(i) = to_play {
@@ -358,7 +379,7 @@ impl PlaylistPane {
 
         let rect = frame_resp.response.rect;
         let clicked = ui.input(|i| {
-            i.pointer.primary_clicked()
+            (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
                 && i.pointer.interact_pos().map_or(false, |p| rect.contains(p))
         });
 

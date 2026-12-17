@@ -1,8 +1,11 @@
-use crate::detect::detect_media_format;
-use crate::{accent_cyan, accent_orange, accent_purple, accent_red, bg_card, border_inactive, text_main, text_muted};
 use crate::config::AppConfig;
+use crate::detect::detect_media_format;
 use crate::lang::LangManager;
 use crate::search::ExplorerSearch;
+use crate::{
+    accent_cyan, accent_orange, accent_purple, accent_red, bg_card, border_inactive, text_main,
+    text_muted,
+};
 use eframe::egui::{self, CornerRadius, CursorIcon, Key, RichText, Stroke, Vec2};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -12,11 +15,19 @@ use std::path::PathBuf;
 fn detect_mounted_volumes() -> Vec<(String, PathBuf)> {
     let mut volumes = Vec::new();
     let valid_fs = [
-        "ext2", "ext3", "ext4", "btrfs", "xfs", "zfs",
-        "ntfs", "ntfs3", "fuseblk", "vfat", "exfat",
+        "ext2", "ext3", "ext4", "btrfs", "xfs", "zfs", "ntfs", "ntfs3", "fuseblk", "vfat", "exfat",
         "nfs", "nfs4", "cifs", "smb3",
     ];
-    let ignored_mounts = ["/", "/boot", "/boot/efi", "/home", "/var", "/tmp", "/usr", "/opt"];
+    let ignored_mounts = [
+        "/",
+        "/boot",
+        "/boot/efi",
+        "/home",
+        "/var",
+        "/tmp",
+        "/usr",
+        "/opt",
+    ];
 
     if let Ok(content) = fs::read_to_string("/proc/mounts") {
         for line in content.lines() {
@@ -33,7 +44,10 @@ fn detect_mounted_volumes() -> Vec<(String, PathBuf)> {
             if ignored_mounts.contains(&mount_point.as_str()) {
                 continue;
             }
-            if mount_point.starts_with("/snap") || mount_point.starts_with("/sys") || mount_point.starts_with("/proc") {
+            if mount_point.starts_with("/snap")
+                || mount_point.starts_with("/sys")
+                || mount_point.starts_with("/proc")
+            {
                 continue;
             }
 
@@ -81,13 +95,11 @@ pub struct ExplorerPane {
 
 impl ExplorerPane {
     pub fn new(initial_dir: Option<PathBuf>) -> Self {
-        let dir = initial_dir
-            .filter(|d| d.is_dir())
-            .unwrap_or_else(|| {
-                std::env::var("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|_| PathBuf::from("/"))
-            });
+        let dir = initial_dir.filter(|d| d.is_dir()).unwrap_or_else(|| {
+            std::env::var("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from("/"))
+        });
 
         let mut pane = Self {
             current_dir: dir,
@@ -174,7 +186,8 @@ impl ExplorerPane {
     pub fn navigate_to(&mut self, dir: PathBuf, config: &mut AppConfig) {
         if dir.is_dir() {
             if let Some(cur_entry) = self.entries.get(self.cursor_idx) {
-                self.last_selected_per_dir.insert(self.current_dir.clone(), cur_entry.path.clone());
+                self.last_selected_per_dir
+                    .insert(self.current_dir.clone(), cur_entry.path.clone());
             }
             let prev_dir = self.current_dir.clone();
             self.search.close();
@@ -269,16 +282,25 @@ impl ExplorerPane {
             if !t.is_empty() && !t.contains(47 as char) {
                 let mut name = t.to_string();
                 if old.is_file() {
-                    if let Some(ext) = old.extension().and_then(|e| e.to_str()) { name = format!("{t}.{ext}"); }
+                    if let Some(ext) = old.extension().and_then(|e| e.to_str()) {
+                        name = format!("{t}.{ext}");
+                    }
                 }
                 let np = self.current_dir.join(name);
-                if np != old && !np.exists() { let _ = fs::rename(&old, &np); self.refresh(); }
+                if np != old && !np.exists() {
+                    let _ = fs::rename(&old, &np);
+                    self.refresh();
+                }
             }
         }
     }
     fn exec_delete(&mut self) {
         for path in std::mem::take(&mut self.confirm_del) {
-            let _ = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+            let _ = if path.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
         }
         self.refresh();
     }
@@ -287,7 +309,12 @@ impl ExplorerPane {
         i: &egui::InputState,
         config: &mut AppConfig,
     ) -> Option<Vec<PathBuf>> {
-        if self.renaming_path.is_some() { if i.key_pressed(Key::Escape) { self.renaming_path = None; } return None; }
+        if self.renaming_path.is_some() {
+            if i.key_pressed(Key::Escape) {
+                self.renaming_path = None;
+            }
+            return None;
+        }
         if !self.search.active && i.key_pressed(Key::S) && !i.modifiers.ctrl && !i.modifiers.alt {
             self.search.open(&self.current_dir);
             return None;
@@ -298,7 +325,13 @@ impl ExplorerPane {
             return None;
         }
         if i.key_pressed(Key::Delete) {
-            self.confirm_del = self.selected_indices.iter().filter_map(|&x| self.entries.get(x)).filter(|e| e.name != "..").map(|e| e.path.clone()).collect();
+            self.confirm_del = self
+                .selected_indices
+                .iter()
+                .filter_map(|&x| self.entries.get(x))
+                .filter(|e| e.name != "..")
+                .map(|e| e.path.clone())
+                .collect();
             return None;
         }
         if !self.entries.is_empty() {
@@ -372,7 +405,11 @@ impl ExplorerPane {
             self.dragged_files.clear();
         }
 
-        let border_color = if is_focused { accent_cyan() } else { border_inactive() };
+        let border_color = if is_focused {
+            accent_cyan()
+        } else {
+            border_inactive()
+        };
         let border_width = if is_focused { 1.5 } else { 1.0 };
         let fill_color = ui.style().visuals.window_fill;
 
@@ -410,7 +447,11 @@ impl ExplorerPane {
                                         .monospace()
                                         .color(if active { bg_card() } else { accent_cyan() }),
                                 )
-                                .fill(if active { accent_cyan() } else { bg_card() }),
+                                .fill(if active {
+                                    accent_cyan()
+                                } else {
+                                    bg_card()
+                                }),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
@@ -430,7 +471,11 @@ impl ExplorerPane {
                                         .monospace()
                                         .color(if active { bg_card() } else { accent_cyan() }),
                                 )
-                                .fill(if active { accent_cyan() } else { bg_card() }),
+                                .fill(if active {
+                                    accent_cyan()
+                                } else {
+                                    bg_card()
+                                }),
                             )
                             .on_hover_text(vol_path.to_string_lossy().as_ref())
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -456,9 +501,21 @@ impl ExplorerPane {
 
                 if !self.confirm_del.is_empty() {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("Supprimer {} élément(s) ?", self.confirm_del.len())).size(11.0).color(accent_red()).strong());
-                        if ui.button("Oui").clicked() { self.exec_delete(); }
-                        if ui.button("Non").clicked() { self.confirm_del.clear(); }
+                        ui.label(
+                            RichText::new(format!(
+                                "Supprimer {} élément(s) ?",
+                                self.confirm_del.len()
+                            ))
+                            .size(11.0)
+                            .color(accent_red())
+                            .strong(),
+                        );
+                        if ui.button("Oui").clicked() {
+                            self.exec_delete();
+                        }
+                        if ui.button("Non").clicked() {
+                            self.confirm_del.clear();
+                        }
                     });
                 }
                 let (search_changed, search_closed) = self.search.ui(ui, &self.current_dir);
@@ -469,7 +526,9 @@ impl ExplorerPane {
                         self.entries = filtered;
                         self.selected_indices.clear();
                         self.cursor_idx = 0;
-                        if !self.entries.is_empty() { self.selected_indices.insert(0); }
+                        if !self.entries.is_empty() {
+                            self.selected_indices.insert(0);
+                        }
                     } else {
                         self.refresh();
                     }
@@ -555,15 +614,26 @@ impl ExplorerPane {
 
                             if entry_name != ".." {
                                 resp.context_menu(|ui| {
-                                    if !self.selected_indices.contains(&i) { self.select_single(i); }
+                                    if !self.selected_indices.contains(&i) {
+                                        self.select_single(i);
+                                    }
                                     if ui.button("Renommer").clicked() {
                                         self.renaming_path = Some(entry_path.clone());
                                         self.rename_buf = entry_name.clone();
                                         self.rename_focus = true;
                                         ui.close();
                                     }
-                                    if ui.button(RichText::new("Supprimer").color(accent_red())).clicked() {
-                                        self.confirm_del = self.selected_indices.iter().filter_map(|&x| self.entries.get(x)).filter(|e| e.name != "..").map(|e| e.path.clone()).collect();
+                                    if ui
+                                        .button(RichText::new("Supprimer").color(accent_red()))
+                                        .clicked()
+                                    {
+                                        self.confirm_del = self
+                                            .selected_indices
+                                            .iter()
+                                            .filter_map(|&x| self.entries.get(x))
+                                            .filter(|e| e.name != "..")
+                                            .map(|e| e.path.clone())
+                                            .collect();
                                         ui.close();
                                     }
                                 });
@@ -622,33 +692,41 @@ impl ExplorerPane {
                                     );
                                     ui.add_space(4.0);
                                     if self.renaming_path.as_ref() == Some(&entry_path) {
-                                        let te = ui.add(egui::TextEdit::singleline(&mut self.rename_buf).desired_width(ui.available_width() - 4.0));
-                                        if self.rename_focus { te.request_focus(); self.rename_focus = false; }
-                                        if ui.input(|k| k.key_pressed(Key::Enter)) { self.commit_rename(); }
-                                        else if ui.input(|k| k.key_pressed(Key::Escape)) || te.lost_focus() { self.renaming_path = None; }
+                                        let te = ui.add(
+                                            egui::TextEdit::singleline(&mut self.rename_buf)
+                                                .desired_width(ui.available_width() - 4.0),
+                                        );
+                                        if self.rename_focus {
+                                            te.request_focus();
+                                            self.rename_focus = false;
+                                        }
+                                        if ui.input(|k| k.key_pressed(Key::Enter)) {
+                                            self.commit_rename();
+                                        } else if ui.input(|k| k.key_pressed(Key::Escape))
+                                            || te.lost_focus()
+                                        {
+                                            self.renaming_path = None;
+                                        }
                                     } else {
                                         ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&entry_name).size(12.5).color(
-                                                if is_selected {
-                                                    accent_cyan()
-                                                } else {
-                                                    text_color
-                                                },
-                                            ),
-                                        )
-                                        .truncate(),
-                     
-                                    ); }
+                                            egui::Label::new(
+                                                RichText::new(&entry_name).size(12.5).color(
+                                                    if is_selected {
+                                                        accent_cyan()
+                                                    } else {
+                                                        text_color
+                                                    },
+                                                ),
+                                            )
+                                            .truncate(),
+                                        );
+                                    }
                                 });
                             });
-
                         }
 
                         if self.entries.is_empty() {
-                            ui.label(
-                                RichText::new(lang.t("Empty Folder")).color(text_muted()),
-                            );
+                            ui.label(RichText::new(lang.t("Empty Folder")).color(text_muted()));
                         }
 
                         if let Some(dir) = nav_target {
@@ -659,7 +737,7 @@ impl ExplorerPane {
 
         let rect = frame_resp.response.rect;
         let clicked = ui.input(|i| {
-            i.pointer.primary_clicked()
+            (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
                 && i.pointer.interact_pos().map_or(false, |p| rect.contains(p))
         });
 
