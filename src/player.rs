@@ -195,7 +195,7 @@ impl PlayerPane {
         let avail = ui.available_size();
         let (rect, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
 
-        if is_playing && !self.is_paused {
+        if is_playing {
             self.paint_video_in_rect(ui.painter(), rect);
         } else {
             ui.painter()
