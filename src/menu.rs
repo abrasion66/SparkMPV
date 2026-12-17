@@ -15,6 +15,7 @@ pub struct MenuBar {
     is_menu_open: bool,
     phase: f32,
     scroll_x: f32,
+    show_about: bool,
 }
 
 impl MenuBar {
@@ -23,6 +24,7 @@ impl MenuBar {
             is_menu_open: false,
             phase: 0.0,
             scroll_x: 0.0,
+            show_about: false,
         }
     }
 
@@ -200,20 +202,74 @@ painter.line_segment([Pos2::new(x - cell_w * 0.4, mid_y), Pos2::new(x + cell_w *
                                 ui.add_enabled(false, egui::Button::new("Audio Delay: 0 ms"));
                             });
 
-                            // --- HELP (Informatif) ---
-                            ui.menu_button(lang.t("Help (h)"), |ui| {
-                                ui.add_enabled(
-                                    false,
-                                    egui::Button::new(
-                                        RichText::new(lang.t("About")).color(TEXT_MUTED),
-                                    ),
-                                );
-                            });
+                            // --- HELP ---
+                        ui.menu_button(lang.t("Help (h)"), |ui| {
+                            if ui.button(format!("ℹ {}", lang.t("About"))).clicked() {
+                                self.show_about = true;
+                                ui.close();
+                            }
+                        });
                         });
                     });
                 }
             });
 
+        if self.show_about {
+            let modal = egui::Modal::new(egui::Id::new("about_modal"))
+                .backdrop_color(Color32::from_black_alpha(175))
+                .frame(
+                    egui::Frame::window(ui.style())
+                        .fill(BG_PANEL)
+                        .stroke(Stroke::new(1.5, ACCENT_PURPLE))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Vec2::new(22.0, 18.0)),
+                )
+                .show(ui.ctx(), |ui| {
+                    ui.set_min_width(310.0);
+                    egui::Frame::new()
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0, ACCENT_CYAN))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Vec2::new(16.0, 10.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new("⚡ SparkMPV").size(24.0).color(ACCENT_CYAN).strong());
+                                ui.label(RichText::new("v0.1.0 • Décembre 2026 • abrasion66").size(11.5).color(TEXT_MUTED));
+                            });
+                        });
+                    ui.add_space(10.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Lecteur multimédia simple pour Linux").size(12.5).color(TEXT_MAIN));
+                        ui.label(RichText::new("Inspiré de SparkPlayer").size(12.0).color(ACCENT_ORANGE));
+                    });
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Bibliothèques principales :").size(12.5).color(ACCENT_PURPLE).strong());
+                    ui.add_space(4.0);
+                    for lib in [
+                        "Rust (Edition 2024)",
+                        "egui / eframe 0.38",
+                        "libmpv2 7.0",
+                        "rfd 0.18",
+                        "image 0.25",
+                        "PipeWire / PulseAudio",
+                    ] {
+                        ui.label(RichText::new(format!("• {}", lib)).size(12.0).color(ACCENT_CYAN).monospace());
+                    }
+                    ui.add_space(14.0);
+                    ui.vertical_centered(|ui| {
+                        if ui.button(RichText::new("  Fermer  ").size(12.5).color(ACCENT_CYAN).strong()).clicked() {
+                            ui.close();
+                        }
+                    });
+                });
+
+            if modal.should_close() {
+                self.show_about = false;
+            }
+        }
         action
     }
 }
