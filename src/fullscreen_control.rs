@@ -516,6 +516,8 @@ impl FullscreenControls {
                                             .color(accent_cyan())
                                             .monospace(),
                                     );
+                                    ui.add_space(8.0);
+                                    ControlsPane::draw_speed_control(ui, mpv, bg_card());
                                 },
                             );
                         });

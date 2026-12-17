@@ -23,6 +23,7 @@ unsafe impl Sync for OwnedRenderContext {}
 
 pub struct PlayerPane {
     pub is_paused: bool,
+    mpv: Arc<Mpv>,
     render_ctx: Option<Arc<Mutex<OwnedRenderContext>>>,
     mire_tex: Option<TextureHandle>,
 }
@@ -30,6 +31,7 @@ pub struct PlayerPane {
 impl PlayerPane {
     pub fn new(cc: &eframe::CreationContext<'_>, mpv: Arc<Mpv>) -> Self {
         let mut render_ctx = None;
+        let mpv_for_render = Arc::clone(&mpv);
 
         if let Some(get_proc_addr) = &cc.get_proc_address {
             let ctx_egui = cc.egui_ctx.clone();
@@ -58,7 +60,7 @@ impl PlayerPane {
             let static_ctx: RenderContext<'static> = unsafe { std::mem::transmute(mpv_gl) };
 
             render_ctx = Some(Arc::new(Mutex::new(OwnedRenderContext {
-                _mpv: mpv,
+                _mpv: mpv_for_render,
                 ctx: static_ctx,
                 fbo: None,
                 tex: None,
@@ -68,6 +70,7 @@ impl PlayerPane {
 
         Self {
             is_paused: false,
+            mpv,
             render_ctx,
             mire_tex: None,
         }
@@ -199,39 +202,62 @@ impl PlayerPane {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, is_playing: bool, _lang: &LangManager) {
         let avail = ui.available_size();
-        let (rect, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(avail, egui::Sense::hover());
+
+        // Actif uniquement si la fenêtre a le focus ET que la souris survole le Player
+        if ui.ctx().input(|i| i.focused) && response.hovered() {
+            if !ui.ctx().egui_wants_keyboard_input() {
+                ui.ctx().input(|i| {
+                    if i.key_pressed(egui::Key::ArrowLeft) {
+                        let _ = self.mpv.command("seek", &["-5", "relative"]);
+                    }
+                    if i.key_pressed(egui::Key::ArrowRight) {
+                        let _ = self.mpv.command("seek", &["5", "relative"]);
+                    }
+                    if i.key_pressed(egui::Key::ArrowUp) {
+                        self.adjust_volume(5.0);
+                    }
+                    if i.key_pressed(egui::Key::ArrowDown) {
+                        self.adjust_volume(-5.0);
+                    }
+                    if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::CloseBracket) {
+                        self.adjust_speed(0.1);
+                    }
+                    if i.key_pressed(egui::Key::Minus) || i.key_pressed(egui::Key::OpenBracket) {
+                        self.adjust_speed(-0.1);
+                    }
+                    if i.key_pressed(egui::Key::Backspace) {
+                        let _ = self.mpv.set_property("speed", 1.0_f64);
+                    }
+                });
+            }
+
+            let scroll_y = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+            if scroll_y != 0.0 {
+                let delta = if scroll_y > 0.0 { 5.0 } else { -5.0 };
+                self.adjust_volume(delta);
+            }
+        }
 
         if is_playing {
             self.paint_video_in_rect(ui.painter(), rect);
         } else {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
+            self.paint_mire(ui.ctx(), ui.painter(), rect);
+        }
+    }
 
-            if self.mire_tex.is_none()
-                && let Ok(img) = image::load_from_memory(include_bytes!("bitmap/mir.jpeg"))
-            {
-                let rgba = img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let color_img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                self.mire_tex = Some(ui.ctx().load_texture(
-                    "spark_mire",
-                    color_img,
-                    egui::TextureOptions::LINEAR,
-                ));
-            }
+    fn adjust_volume(&self, delta: f64) {
+        if let Ok(current_vol) = self.mpv.get_property::<f64>("volume") {
+            let new_vol = (current_vol + delta).clamp(0.0, 100.0);
+            let _ = self.mpv.set_property("volume", new_vol);
+        }
+    }
 
-            if let Some(tex) = &self.mire_tex {
-                let sz = tex.resolution_vec2();
-                let scale = (rect.width() / sz.x.max(1.0)).min(rect.height() / sz.y.max(1.0));
-                let draw_sz = sz * scale;
-                let img_rect = Rect::from_center_size(rect.center(), draw_sz);
-                ui.painter().image(
-                    tex.id(),
-                    img_rect,
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            }
+    pub fn adjust_speed(&self, delta: f64) {
+        if let Ok(current_speed) = self.mpv.get_property::<f64>("speed") {
+            let raw = (current_speed + delta).clamp(0.1, 4.0);
+            let new_speed = (raw * 10.0).round() / 10.0;
+            let _ = self.mpv.set_property("speed", new_speed);
         }
     }
 }

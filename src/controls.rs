@@ -236,6 +236,68 @@ impl ControlsPane {
         None
     }
 
+    pub fn draw_speed_control(ui: &mut egui::Ui, mpv: &Mpv, btn_bg: Color32) {
+        let current_speed = mpv.get_property::<f64>("speed").unwrap_or(1.0);
+        let display_speed = (current_speed * 10.0).round() / 10.0;
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+
+            let btn_plus = egui::Button::new(
+                RichText::new("+").size(11.0).strong().color(text_main()).monospace(),
+            )
+            .fill(btn_bg)
+            .corner_radius(CornerRadius::same(4));
+            if ui
+                .add_sized([20.0, 22.0], btn_plus)
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Vitesse +0.1")
+                .clicked()
+            {
+                let next = ((display_speed + 0.1).clamp(0.1, 4.0) * 10.0).round() / 10.0;
+                let _ = mpv.set_property("speed", next);
+            }
+
+            let speed_col = if (display_speed - 1.0).abs() > 0.01 {
+                accent_purple()
+            } else {
+                accent_cyan()
+            };
+            let btn_reset = egui::Button::new(
+                RichText::new(format!("{:.1}x", display_speed))
+                    .size(10.0)
+                    .strong()
+                    .color(speed_col)
+                    .monospace(),
+            )
+            .fill(btn_bg)
+            .corner_radius(CornerRadius::same(4));
+            if ui
+                .add_sized([38.0, 22.0], btn_reset)
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Réinitialiser la vitesse (1.0x)")
+                .clicked()
+            {
+                let _ = mpv.set_property("speed", 1.0_f64);
+            }
+
+            let btn_minus = egui::Button::new(
+                RichText::new("-").size(11.0).strong().color(text_main()).monospace(),
+            )
+            .fill(btn_bg)
+            .corner_radius(CornerRadius::same(4));
+            if ui
+                .add_sized([20.0, 22.0], btn_minus)
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Vitesse -0.1")
+                .clicked()
+            {
+                let next = ((display_speed - 0.1).clamp(0.1, 4.0) * 10.0).round() / 10.0;
+                let _ = mpv.set_property("speed", next);
+            }
+        });
+    }
+
     /// Une seule ligne compacte de boutons de lecture standards + barre de progression + volume
     pub fn ui(
         &mut self,
@@ -362,6 +424,8 @@ impl ControlsPane {
                                     .color(accent_cyan())
                                     .monospace(),
                             );
+                            ui.add_space(6.0);
+                            Self::draw_speed_control(ui, mpv, btn_bg);
                         });
                     });
                 });
