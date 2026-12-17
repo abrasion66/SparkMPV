@@ -510,24 +510,6 @@ impl OtherPane {
                     ui.set_min_size(Vec2::new(ui.available_width(), top_h));
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-                        let (badge, badge_col) = if is_playing && !is_paused {
-                            (
-                                format!("● {}", lang.t("Playing").to_uppercase()),
-                                accent_green(),
-                            )
-                        } else if is_playing {
-                            (
-                                format!("❚❚ {}", lang.t("Paused").to_uppercase()),
-                                accent_purple(),
-                            )
-                        } else {
-                            (
-                                format!("■ {}", lang.t("Stopped").to_uppercase()),
-                                text_muted(),
-                            )
-                        };
-                        ui.label(RichText::new(badge).size(11.0).strong().color(badge_col));
-
                         if is_playing {
                             Self::draw_meta_badge(
                                 ui,
@@ -550,14 +532,6 @@ impl OtherPane {
                             );
                         }
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new("GPU • LIBMPV")
-                                    .size(10.0)
-                                    .color(accent_cyan())
-                                    .monospace(),
-                            );
-                        });
                     });
 
                     // 2. Sélecteur d'onglets (Sous-titres / Audio / Chapitres) & Liste

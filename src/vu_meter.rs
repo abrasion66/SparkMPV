@@ -66,8 +66,10 @@ fn spawn_audio_thread() -> Arc<Mutex<AudioCapture>> {
             }
             let mut best_lag = 0usize;
             let mut best_corr = 0.0_f32;
-            if rms > 0.012 {
-                for lag in 18..200 {
+            if rms > 0.008 {
+                let mut e0 = 0.0_f32;
+                for &x in &ring { e0 += x * x; }
+                for lag in 20..220 {
                     let mut c = 0.0_f32;
                     for i in 0..(256 - lag) {
                         c += ring[i] * ring[i + lag];
@@ -76,6 +78,10 @@ fn spawn_audio_thread() -> Arc<Mutex<AudioCapture>> {
                         best_corr = c;
                         best_lag = lag;
                     }
+                }
+                // Exige une vraie périodicité tonale (évite les sauts sur le bruit/voix)
+                if e0 <= 0.0 || (best_corr / e0) < 0.22 {
+                    best_lag = 0;
                 }
             }
             let pitch = if best_lag > 0 {
@@ -99,7 +105,7 @@ const NUM_BARS: usize = 24;
 pub enum VuMeterMode {
     Spectrum,
     Onde,
-    Flip3D,
+    Tuner,
 }
 
 impl VuMeterMode {
@@ -107,15 +113,11 @@ impl VuMeterMode {
         match self {
             VuMeterMode::Spectrum => "Spectrum",
             VuMeterMode::Onde => "Onde",
-            VuMeterMode::Flip3D => "Flip 3D",
+            VuMeterMode::Tuner => "Tuner",
         }
     }
     pub fn all() -> [VuMeterMode; 3] {
-        [
-            VuMeterMode::Spectrum,
-            VuMeterMode::Onde,
-            VuMeterMode::Flip3D,
-        ]
+        [VuMeterMode::Spectrum, VuMeterMode::Onde, VuMeterMode::Tuner]
     }
 }
 
@@ -124,11 +126,7 @@ pub struct VuMeter {
     bars: [f32; NUM_BARS],
     peaks: [f32; NUM_BARS],
     hold: [f32; NUM_BARS],
-    phase: f32,
-    row_timer: f32,
-    row_idx: u8,
-    scroll_x: f32,
-    title: String,
+    pitch_hz: f32,
     audio: Arc<Mutex<AudioCapture>>,
 }
 
@@ -139,26 +137,29 @@ impl VuMeter {
             bars: [0.0; NUM_BARS],
             peaks: [0.0; NUM_BARS],
             hold: [0.0; NUM_BARS],
-            phase: 0.0,
-            row_timer: 0.0,
-            row_idx: 0,
-            scroll_x: 0.0,
-            title: String::new(),
+            pitch_hz: 0.0,
             audio: spawn_audio_thread(),
         }
     }
 
-    fn update(&mut self, _mpv: &Mpv, active: bool, dt: f32) {
-        self.phase += dt * 6.0;
-        let (real_bands, _pitch) = if active {
-            if let Ok(g) = self.audio.lock() {
-                (g.bands, g.pitch_hz)
-            } else {
-                ([0.0; NUM_BARS], 0.0)
-            }
+    fn update(&mut self, active: bool, dt: f32) {
+        let (real_bands, pitch) = if active {
+            self.audio
+                .lock()
+                .map(|g| (g.bands, g.pitch_hz))
+                .unwrap_or(([0.0; NUM_BARS], 0.0))
         } else {
             ([0.0; NUM_BARS], 0.0)
         };
+        if pitch > 32.0 && pitch < 1500.0 {
+            if self.pitch_hz == 0.0 || (pitch - self.pitch_hz).abs() > self.pitch_hz * 0.18 {
+                self.pitch_hz = pitch;
+            } else {
+                self.pitch_hz += (pitch - self.pitch_hz) * (dt * 6.0).min(1.0);
+            }
+        } else if !active {
+            self.pitch_hz = 0.0;
+        }
         for b in 0..NUM_BARS {
             let t = real_bands[b];
             if t > self.bars[b] {
@@ -175,25 +176,6 @@ impl VuMeter {
                 self.peaks[b] = (self.peaks[b] - dt * 1.1).max(self.bars[b]);
             }
         }
-        if self.mode == VuMeterMode::Flip3D {
-            let t = _mpv
-                .get_property::<String>("media-title")
-                .or_else(|_| _mpv.get_property::<String>("filename"))
-                .unwrap_or_else(|_| "SPARK-MPV AMIGA DEMO".into());
-            if !t.is_empty() {
-                self.title = t.to_uppercase();
-            }
-            self.scroll_x += dt * 32.0;
-        }
-    }
-
-    fn note_name(freq: f32) -> String {
-        let names = [
-            "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-",
-        ];
-        let midi = (69.0 + 12.0 * (freq.max(30.0) / 440.0).log2()).round() as i32;
-        let m = midi.clamp(24, 107);
-        format!("{}{}", names[m.rem_euclid(12) as usize], (m / 12) - 1)
     }
 
     fn draw_spectrum(&self, p: &egui::Painter, rect: Rect) {
@@ -236,11 +218,7 @@ impl VuMeter {
                 p.rect_filled(
                     Rect::from_min_size(Pos2::new(x, py), Vec2::new(bar_w, 2.0)),
                     CornerRadius::same(1),
-                    if self.peaks[i] > 0.82 {
-                        accent_red()
-                    } else {
-                        text_main()
-                    },
+                    if self.peaks[i] > 0.82 { accent_red() } else { text_main() },
                 );
             }
         }
@@ -250,17 +228,10 @@ impl VuMeter {
         p.rect_filled(rect, CornerRadius::same(4), bg_dark().linear_multiply(0.85));
         let mid_y = rect.center().y;
         p.line_segment(
-            [
-                Pos2::new(rect.left(), mid_y),
-                Pos2::new(rect.right(), mid_y),
-            ],
+            [Pos2::new(rect.left(), mid_y), Pos2::new(rect.right(), mid_y)],
             Stroke::new(1.0, Color32::from_rgb(42, 48, 70)),
         );
-        let samples = self
-            .audio
-            .lock()
-            .map(|g| g.samples.clone())
-            .unwrap_or_default();
+        let samples = self.audio.lock().map(|g| g.samples.clone()).unwrap_or_default();
         if samples.len() < 2 {
             return;
         }
@@ -279,111 +250,34 @@ impl VuMeter {
         }
     }
 
-    fn draw_flip_3d(&self, p: &egui::Painter, rect: Rect) {
+    fn draw_tuner(&self, p: &egui::Painter, rect: Rect) {
         p.rect_filled(rect, CornerRadius::same(4), bg_dark().linear_multiply(0.88));
-        let mid_y = rect.center().y;
-        p.line_segment(
-            [
-                Pos2::new(rect.left() + 8.0, mid_y),
-                Pos2::new(rect.right() - 8.0, mid_y),
-            ],
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(100, 120, 160, 45)),
-        );
-
-        let raw = if self.title.is_empty() {
-            "SPARK-MPV"
-        } else {
-            self.title.trim()
-        };
-        let chars: Vec<char> = raw.chars().collect();
-        if chars.is_empty() {
+        let c = rect.center();
+        if self.pitch_hz < 32.0 || self.pitch_hz > 2000.0 {
+            p.text(c, egui::Align2::CENTER_CENTER, "-- Hz  •  EN ATTENTE DE SIGNAL --", egui::FontId::monospace(11.0), Color32::from_rgb(110, 120, 150));
             return;
         }
+        let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+        let exact_midi = 69.0 + 12.0 * (self.pitch_hz / 440.0).log2();
+        let midi = exact_midi.round() as i32;
+        let cents = (exact_midi - midi as f32) * 100.0;
+        let note = format!("{}{}", names[midi.rem_euclid(12) as usize], (midi / 12) - 1);
 
-        let cell_w = 18.0_f32;
-        let total_w = chars.len() as f32 * cell_w;
-        let start_x = if total_w <= rect.width() - 16.0 {
-            rect.center().x - total_w * 0.5
-        } else {
-            let wrap = total_w + 48.0;
-            rect.left() + 8.0 - (self.scroll_x % wrap)
-        };
+        p.text(Pos2::new(rect.left() + 14.0, c.y), egui::Align2::LEFT_CENTER, &note, egui::FontId::monospace(22.0), accent_green());
+        p.text(Pos2::new(rect.right() - 14.0, c.y), egui::Align2::RIGHT_CENTER, format!("{:.1} Hz", self.pitch_hz), egui::FontId::monospace(13.0), accent_cyan());
 
-        let energy = (self.bars.iter().sum::<f32>() / NUM_BARS as f32).clamp(0.0, 1.0);
-        let base_h = (rect.height() * 0.56).clamp(16.0, 34.0);
-
-        for (idx, &ch) in chars.iter().enumerate() {
-            let mut x = start_x + idx as f32 * cell_w + cell_w * 0.5;
-            if total_w > rect.width() - 16.0 && x < rect.left() - cell_w {
-                x += total_w + 48.0;
-            }
-            if x < rect.left() + 6.0 || x > rect.right() - 6.0 || ch == ' ' {
-                continue;
-            }
-
-            let band = ((idx * NUM_BARS) / chars.len().max(1)).min(NUM_BARS - 1);
-            let lvl = self.bars[band];
-            let angle = self.phase * (1.2 + energy * 2.2) - idx as f32 * 0.38 + lvl * 2.4;
-            let cos_a = angle.cos();
-            let scale_y = cos_a.abs().max(0.08);
-            let front = cos_a >= 0.0;
-
-            let col = if scale_y < 0.22 {
-                Color32::WHITE
-            } else if front {
-                if lvl > 0.45 {
-                    accent_cyan()
-                } else {
-                    text_main()
-                }
-            } else {
-                if lvl > 0.45 {
-                    accent_orange()
-                } else {
-                    accent_purple()
-                }
-            };
-
-            let card_h = base_h * scale_y;
-            let card = Rect::from_center_size(Pos2::new(x, mid_y), Vec2::new(cell_w - 3.0, card_h));
-            p.rect_filled(
-                card,
-                CornerRadius::same(2),
-                bg_card().linear_multiply(if front { 1.15 } else { 0.85 }),
-            );
-            p.rect_stroke(
-                card,
-                CornerRadius::same(2),
-                Stroke::new(1.0, col.linear_multiply(0.45)),
-                egui::StrokeKind::Inside,
-            );
-
-            // Rendu de la lettre comprimée verticalement via glyphe texte + barre d'axe
-            if scale_y > 0.25 {
-                let font_sz = (base_h * 0.78 * scale_y.sqrt()).clamp(6.0, 26.0);
-                p.text(
-                    Pos2::new(x, mid_y),
-                    egui::Align2::CENTER_CENTER,
-                    ch.to_string(),
-                    egui::FontId::proportional(font_sz),
-                    col,
-                );
-            } else {
-                p.line_segment(
-                    [
-                        Pos2::new(x - cell_w * 0.38, mid_y),
-                        Pos2::new(x + cell_w * 0.38, mid_y),
-                    ],
-                    Stroke::new(2.5, Color32::WHITE),
-                );
-            }
-        }
+        let bar = Rect::from_center_size(c, Vec2::new((rect.width() * 0.42).max(40.0), 8.0));
+        p.rect_filled(bar, CornerRadius::same(4), bg_card());
+        p.line_segment([Pos2::new(c.x, bar.top() - 4.0), Pos2::new(c.x, bar.bottom() + 4.0)], Stroke::new(1.5, text_main()));
+        let offset = (cents / 50.0).clamp(-1.0, 1.0) * (bar.width() * 0.46);
+        let ind_col = if cents.abs() < 8.0 { accent_green() } else { accent_orange() };
+        p.circle_filled(Pos2::new(c.x + offset, c.y), 5.0, ind_col);
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, mpv: &Mpv, is_playing: bool, is_paused: bool) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, _mpv: &Mpv, is_playing: bool, is_paused: bool) {
         let active = is_playing && !is_paused;
         let dt = ui.ctx().input(|i| i.stable_dt).clamp(0.001, 0.1);
-        self.update(mpv, active, dt);
+        self.update(active, dt);
         if active {
             ui.ctx().request_repaint();
         }
@@ -429,7 +323,7 @@ impl VuMeter {
                 match self.mode {
                     VuMeterMode::Spectrum => self.draw_spectrum(ui.painter(), rect),
                     VuMeterMode::Onde => self.draw_onde(ui.painter(), rect),
-                    VuMeterMode::Flip3D => self.draw_flip_3d(ui.painter(), rect),
+                    VuMeterMode::Tuner => self.draw_tuner(ui.painter(), rect),
                 }
             });
     }

@@ -3,7 +3,7 @@ use crate::detect::detect_media_format;
 use crate::lang::LangManager;
 use crate::search::ExplorerSearch;
 use crate::{
-    accent_cyan, accent_orange, accent_purple, accent_red, bg_card, border_inactive, text_main,
+    accent_cyan, accent_purple, accent_red, bg_card, border_inactive, text_main,
     text_muted,
 };
 use eframe::egui::{self, CornerRadius, CursorIcon, Key, RichText, Stroke, Vec2};
@@ -14,19 +14,12 @@ use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 fn detect_mounted_volumes() -> Vec<(String, PathBuf)> {
     let mut volumes = Vec::new();
-    let valid_fs = [
+    let local_fs = [
         "ext2", "ext3", "ext4", "btrfs", "xfs", "zfs", "ntfs", "ntfs3", "fuseblk", "vfat", "exfat",
-        "nfs", "nfs4", "cifs", "smb3",
     ];
-    let ignored_mounts = [
-        "/",
-        "/boot",
-        "/boot/efi",
-        "/home",
-        "/var",
-        "/tmp",
-        "/usr",
-        "/opt",
+    let sys_prefixes = [
+        "/boot", "/efi", "/home", "/var", "/tmp", "/usr", "/opt", "/srv", "/etc", "/root",
+        "/nix", "/snap", "/sys", "/proc", "/dev", "/lib",
     ];
 
     if let Ok(content) = fs::read_to_string("/proc/mounts") {
@@ -35,19 +28,22 @@ fn detect_mounted_volumes() -> Vec<(String, PathBuf)> {
             if parts.len() < 3 {
                 continue;
             }
+            let device = parts[0];
             let mount_point = parts[1].replace("\040", " ");
             let fs_type = parts[2];
 
-            if !valid_fs.contains(&fs_type) {
+            // Uniquement les périphériques blocs locaux (/dev/...)
+            if !device.starts_with("/dev/") || device.starts_with("/dev/loop") {
                 continue;
             }
-            if ignored_mounts.contains(&mount_point.as_str()) {
+            if !local_fs.contains(&fs_type) {
                 continue;
             }
-            if mount_point.starts_with("/snap")
-                || mount_point.starts_with("/sys")
-                || mount_point.starts_with("/proc")
-            {
+            if mount_point == "/" || sys_prefixes.iter().any(|p| mount_point.starts_with(p)) {
+                continue;
+            }
+            // Dans /run, autoriser uniquement /run/media (clés USB / disques externes)
+            if mount_point.starts_with("/run") && !mount_point.starts_with("/run/media") {
                 continue;
             }
 
@@ -398,7 +394,7 @@ impl ExplorerPane {
         lang: &LangManager,
         config: &mut AppConfig,
     ) -> (bool, Option<Vec<PathBuf>>, Option<PathBuf>) {
-        let mut added_files = None;
+        let added_files = None;
         let mut play_direct = None;
 
         if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {

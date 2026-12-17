@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 pub mod theme;
 pub use theme::*;
 
@@ -552,19 +553,21 @@ impl SparkPlayerApp {
 
         let in_expanded_view = self.fullscreen.mode != ViewMode::Normal;
 
-        ui.input_mut(|i| {
-            if i.consume_key(egui::Modifiers::NONE, Key::Space) {
-                self.handle_control_action(ControlAction::TogglePause);
-            }
-
-            if !in_expanded_view {
-                if i.consume_key(egui::Modifiers::SHIFT, Key::Tab) {
-                    self.active_pane = self.active_pane.prev();
-                } else if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
-                    self.active_pane = self.active_pane.next();
+        if !ui.ctx().egui_wants_keyboard_input() {
+            ui.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::NONE, Key::Space) {
+                    self.handle_control_action(ControlAction::TogglePause);
                 }
-            }
-        });
+
+                if !in_expanded_view {
+                    if i.consume_key(egui::Modifiers::SHIFT, Key::Tab) {
+                        self.active_pane = self.active_pane.prev();
+                    } else if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
+                        self.active_pane = self.active_pane.next();
+                    }
+                }
+            });
+        }
 
         if in_expanded_view {
             if self.pl_overlay.visible && self.fs_controls.controls_visible {
