@@ -2,6 +2,8 @@
 
 Un lecteur multimédia rapide, léger et moderne pour Linux développé en **Rust** avec **egui / eframe** et **libmpv2** (accélération matérielle GPU).
 
+> 💡 **SparkMPV** est fortement inspiré de **SparkPlayer**, dont il reprend l'esprit d'ergonomie rapide, modulaire et orientée clavier.
+
 ---
 
 ## ✨ Fonctionnalités principales
