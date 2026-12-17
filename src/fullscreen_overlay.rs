@@ -89,7 +89,7 @@ impl FullscreenOverlay {
             return;
         }
 
-        if is_playing && !player.is_paused {
+        if is_playing {
             player.paint_video_in_rect(painter, central_rect);
         } else {
             player.paint_mire(ctx, painter, central_rect);

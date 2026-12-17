@@ -528,7 +528,7 @@ impl eframe::App for SparkPlayerApp {
                 .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(0.0))
                 .show(ui, |ui| {
                     let screen_rect = ui.max_rect();
-                    if is_playing && !self.player.is_paused { self.player.paint_video_in_rect(ui.painter(), screen_rect); } else { self.player.paint_mire(ui.ctx(), ui.painter(), screen_rect); }
+                    if is_playing { self.player.paint_video_in_rect(ui.painter(), screen_rect); } else { self.player.paint_mire(ui.ctx(), ui.painter(), screen_rect); }
 
                     let current_title: String = self
                         .playlist
