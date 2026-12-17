@@ -1,7 +1,7 @@
 use crate::config::AppConfig;
 use crate::lang::LangManager;
 use crate::{
-    ACCENT_CYAN, ACCENT_GREEN, ACCENT_ORANGE, ACCENT_PURPLE, ACCENT_RED, BG_CARD, BORDER_INACTIVE, TEXT_MAIN, TEXT_MUTED,
+    accent_cyan, accent_green, accent_orange, accent_purple, accent_red, bg_card, border_inactive, text_main, text_muted,
 };
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, InputState, Key, RichText, Stroke, Vec2};
 use std::path::{Path, PathBuf};
@@ -125,7 +125,7 @@ impl PlaylistPane {
         );
 
         let is_selected = is_focused || drag_hover;
-        let border_color = if is_selected { ACCENT_PURPLE } else { BORDER_INACTIVE };
+        let border_color = if is_selected { accent_purple() } else { border_inactive() };
         let border_width = if is_selected { 1.5 } else { 1.0 };
         let fill_color = ui.style().visuals.window_fill;
 
@@ -141,14 +141,14 @@ impl PlaylistPane {
                         RichText::new(&title)
                             .size(12.5)
                             .strong()
-                            .color(if is_selected { ACCENT_PURPLE } else { TEXT_MAIN }),
+                            .color(if is_selected { accent_purple() } else { text_main() }),
                     );
                     ui.add_space(6.0);
                     let sim_btn = egui::Button::new(
                         RichText::new(format!("+ {}", lang.t("Similar")))
                             .size(11.0)
                             .strong()
-                            .color(ACCENT_ORANGE),
+                            .color(accent_orange()),
                     );
                     if ui
                         .add(sim_btn)
@@ -163,7 +163,7 @@ impl PlaylistPane {
 
                 ui.horizontal(|ui| {
                     let clear_btn = egui::Button::new(
-                        RichText::new(format!("✕ {}", lang.t("Clear (c)"))).color(ACCENT_RED),
+                        RichText::new(format!("✕ {}", lang.t("Clear (c)"))).color(accent_red()),
                     );
                     if ui
                         .add(clear_btn)
@@ -176,7 +176,7 @@ impl PlaylistPane {
                     }
 
                     let add_btn = egui::Button::new(
-                        RichText::new(format!("+ {}", lang.t("Add Folder (a)"))).color(ACCENT_CYAN),
+                        RichText::new(format!("+ {}", lang.t("Add Folder (a)"))).color(accent_cyan()),
                     );
                     if ui
                         .add(add_btn)
@@ -192,7 +192,7 @@ impl PlaylistPane {
                                 RichText::new(format!("↓ {}", lang.t("Drop here")))
                                     .size(11.0)
                                     .strong()
-                                    .color(ACCENT_PURPLE),
+                                    .color(accent_purple()),
                             );
                         });
                     }
@@ -241,9 +241,9 @@ impl PlaylistPane {
                             }
 
                             let row_bg = if is_selected {
-                                ACCENT_PURPLE.linear_multiply(0.26)
+                                accent_purple().linear_multiply(0.26)
                             } else if hovered {
-                                BG_CARD
+                                bg_card()
                             } else {
                                 Color32::TRANSPARENT
                             };
@@ -255,7 +255,7 @@ impl PlaylistPane {
                                 ui.painter().rect_stroke(
                                     rect,
                                     CornerRadius::same(4),
-                                    Stroke::new(1.0_f32, ACCENT_PURPLE),
+                                    Stroke::new(1.0_f32, accent_purple()),
                                     egui::StrokeKind::Inside,
                                 );
                             }
@@ -274,7 +274,7 @@ impl PlaylistPane {
                             if remove_resp.hovered() {
                                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                                 ui.painter()
-                                    .rect_filled(remove_rect, CornerRadius::same(3), BG_CARD);
+                                    .rect_filled(remove_rect, CornerRadius::same(3), bg_card());
                             }
                             ui.painter().text(
                                 remove_rect.center(),
@@ -282,9 +282,9 @@ impl PlaylistPane {
                                 "✕",
                                 egui::FontId::proportional(10.5),
                                 if remove_resp.hovered() {
-                                    ACCENT_RED
+                                    accent_red()
                                 } else {
-                                    TEXT_MUTED
+                                    text_muted()
                                 },
                             );
                             if remove_resp.clicked() {
@@ -296,7 +296,7 @@ impl PlaylistPane {
                             if let Some(ts) = saved_ts {
                                 let time_str = Self::format_time(ts.pos);
                                 let font_id = egui::FontId::monospace(10.5);
-                                let color = if is_playing { ACCENT_GREEN } else { ACCENT_CYAN };
+                                let color = if is_playing { accent_green() } else { accent_cyan() };
                                 let galley = ui.fonts_mut(|f| {
                                     f.layout_no_wrap(time_str, font_id, color)
                                 });
@@ -318,18 +318,18 @@ impl PlaylistPane {
                             ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
                                 ui.horizontal_centered(|ui| {
                                     let prefix = if is_playing {
-                                        RichText::new("▶").color(ACCENT_GREEN).strong()
+                                        RichText::new("▶").color(accent_green()).strong()
                                     } else {
                                         RichText::new(format!("{:02}.", i + 1))
-                                            .color(TEXT_MUTED)
+                                            .color(text_muted())
                                             .monospace()
                                     };
                                     ui.label(prefix);
 
                                     let color = if is_playing {
-                                        ACCENT_GREEN
+                                        accent_green()
                                     } else {
-                                        ACCENT_PURPLE
+                                        accent_purple()
                                     };
                                     ui.add(
                                         egui::Label::new(RichText::new(name).color(color))

@@ -1,5 +1,5 @@
 use crate::player::PlayerPane;
-use crate::{ACCENT_PURPLE, BG_CARD, BG_DARK, BG_PANEL, TEXT_MAIN};
+use crate::{accent_purple, bg_card, bg_dark, bg_panel, text_main};
 use eframe::egui::{self, Color32, CornerRadius, Key, Rect, Stroke};
 
 pub struct FullscreenOverlay {
@@ -59,17 +59,17 @@ impl FullscreenOverlay {
             visuals.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(38, 42, 58, 175);
             visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(52, 57, 78, 205);
         } else {
-            visuals.panel_fill = BG_DARK;
-            visuals.window_fill = BG_PANEL;
-            visuals.widgets.noninteractive.bg_fill = BG_PANEL;
-            visuals.widgets.inactive.bg_fill = BG_CARD;
+            visuals.panel_fill = bg_dark();
+            visuals.window_fill = bg_panel();
+            visuals.widgets.noninteractive.bg_fill = bg_panel();
+            visuals.widgets.inactive.bg_fill = bg_card();
             visuals.widgets.hovered.bg_fill = Color32::from_rgb(52, 57, 78);
         }
 
-        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_MAIN);
+        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, text_main());
         visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
         visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
-        visuals.widgets.active.bg_fill = ACCENT_PURPLE;
+        visuals.widgets.active.bg_fill = accent_purple();
         visuals.widgets.active.corner_radius = CornerRadius::same(6);
 
         ctx.set_visuals(visuals);

@@ -1,0 +1,12 @@
+# Spark-MPV Theme: One Dark
+bg_dark = #21252b
+bg_panel = #282c34
+bg_card = #323842
+border_inactive = #3e4451
+accent_purple = #c678dd
+accent_cyan = #61afef
+accent_green = #98c379
+accent_orange = #e5c07b
+accent_red = #e06c75
+text_main = #abb2bf
+text_muted = #5c6370

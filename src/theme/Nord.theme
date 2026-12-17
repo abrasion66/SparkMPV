@@ -1,0 +1,12 @@
+# Spark-MPV Theme: Nord
+bg_dark = #242933
+bg_panel = #2e3440
+bg_card = #3b4252
+border_inactive = #4c566a
+accent_purple = #b48ead
+accent_cyan = #88c0d0
+accent_green = #a3be8c
+accent_orange = #d08770
+accent_red = #bf616a
+text_main = #eceff4
+text_muted = #8fbcbb

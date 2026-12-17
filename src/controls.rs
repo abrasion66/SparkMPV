@@ -1,6 +1,6 @@
 use crate::config::SavedTimestamp;
 use crate::{
-    ACCENT_CYAN, ACCENT_GREEN, ACCENT_PURPLE, ACCENT_RED, BG_CARD, BG_DARK, TEXT_MAIN, TEXT_MUTED,
+    accent_cyan, accent_green, accent_purple, accent_red, bg_card, bg_dark, text_main, text_muted,
 };
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Key, Pos2, Rect, RichText, Stroke, Vec2};
 use libmpv2::Mpv;
@@ -72,7 +72,8 @@ impl ControlsPane {
         };
 
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(4), fill);
+        painter.rect_filled(rect, CornerRadius::same(6), fill);
+        if hovered { painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, fg_color.linear_multiply(0.6)), egui::StrokeKind::Inside); }
 
         let c = rect.center();
         let r = (size.y * 0.25).min(6.0);
@@ -179,7 +180,7 @@ impl ControlsPane {
         let painter = ui.painter();
 
         // Rail de fond
-        painter.rect_filled(track_rect, CornerRadius::same(3), BG_DARK);
+        painter.rect_filled(track_rect, CornerRadius::same(3), bg_dark());
         painter.rect_stroke(
             track_rect,
             CornerRadius::same(3),
@@ -191,7 +192,7 @@ impl ControlsPane {
         let fill_w = track_rect.width() * ratio;
         if fill_w > 0.5 {
             let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, track_h));
-            let fill_col = if is_playing { ACCENT_PURPLE } else { ACCENT_CYAN };
+            let fill_col = if is_playing { accent_cyan() } else { accent_purple() };
             painter.rect_filled(fill_rect, CornerRadius::same(3), fill_col);
         }
 
@@ -199,9 +200,8 @@ impl ControlsPane {
         let knob_x = track_rect.left() + fill_w;
         let knob_center = Pos2::new(knob_x, rect.center().y);
         let knob_radius = if resp.hovered() || resp.dragged() { 6.5 } else { 5.2 };
-        let knob_col = if is_playing { ACCENT_CYAN } else { ACCENT_PURPLE };
-        painter.circle_filled(knob_center, knob_radius, knob_col);
-        painter.circle_stroke(knob_center, knob_radius, Stroke::new(1.5, BG_DARK));
+        painter.circle_filled(knob_center, knob_radius, text_main());
+        painter.circle_stroke(knob_center, knob_radius, Stroke::new(1.5, accent_purple()));
 
         // Interaction de recherche (seek)
         if is_playing && dur > 0.0 && (resp.clicked() || resp.dragged()) {
@@ -224,60 +224,16 @@ impl ControlsPane {
         preview_ts: Option<SavedTimestamp>,
     ) -> Option<ControlAction> {
         let mut action = None;
-        let btn_bg = Color32::from_rgb(48, 53, 74);
+        let btn_bg = bg_dark();
 
         egui::Frame::new()
-            .fill(BG_CARD)
+            .fill(bg_card())
             .corner_radius(CornerRadius::same(6))
             .inner_margin(4.0)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if Self::draw_transport_button(
-                        ui,
-                        Vec2::new(26.0, 22.0),
-                        TransportIcon::Prev,
-                        btn_bg,
-                        TEXT_MAIN,
-                    ) {
-                        action = Some(ControlAction::Prev);
-                    }
-
-                    let (play_icon, play_bg) = if is_playing && !is_paused {
-                        (TransportIcon::Pause, ACCENT_PURPLE)
-                    } else {
-                        (TransportIcon::Play, ACCENT_GREEN)
-                    };
-                    if Self::draw_transport_button(
-                        ui,
-                        Vec2::new(34.0, 22.0),
-                        play_icon,
-                        play_bg,
-                        BG_DARK,
-                    ) {
-                        action = Some(ControlAction::TogglePause);
-                    }
-
-                    if Self::draw_transport_button(
-                        ui,
-                        Vec2::new(26.0, 22.0),
-                        TransportIcon::Stop,
-                        btn_bg,
-                        ACCENT_RED,
-                    ) {
-                        action = Some(ControlAction::Stop);
-                    }
-
-                    if Self::draw_transport_button(
-                        ui,
-                        Vec2::new(26.0, 22.0),
-                        TransportIcon::Next,
-                        btn_bg,
-                        TEXT_MAIN,
-                    ) {
-                        action = Some(ControlAction::Next);
-                    }
-
-                    // Position et durée : actives en lecture, ou mémorisées depuis timestamps.sav
+                ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            // Position et durée : actives en lecture, ou mémorisées depuis timestamps.sav
                     let (pos, dur) = if is_playing {
                         let p: f64 = mpv.get_property("time-pos").unwrap_or(0.0);
                         let d: f64 = mpv.get_property("duration").unwrap_or(0.0);
@@ -299,11 +255,11 @@ impl ControlsPane {
                     ui.label(
                         RichText::new(Self::format_time(pos))
                             .size(10.0)
-                            .color(ACCENT_CYAN)
+                            .color(accent_cyan())
                             .monospace(),
                     );
 
-                    let bar_w = (ui.available_width() - 135.0).max(40.0);
+                    let bar_w = (ui.available_width() - 48.0).max(60.0);
                     if let Some(new_pos) = Self::draw_progress_bar(ui, bar_w, pos, dur, is_playing) {
                         let _ = mpv.set_property("time-pos", new_pos);
                     }
@@ -311,13 +267,61 @@ impl ControlsPane {
                     ui.label(
                         RichText::new(Self::format_time(dur))
                             .size(10.0)
-                            .color(TEXT_MUTED)
+                            .color(text_muted())
                             .monospace(),
                     );
 
+                            });
+        ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                    if Self::draw_transport_button(
+                        ui,
+                        Vec2::new(30.0, 24.0),
+                        TransportIcon::Prev,
+                        btn_bg,
+                        text_main(),
+                    ) {
+                        action = Some(ControlAction::Prev);
+                    }
+
+                    let (play_icon, play_bg) = if is_playing && !is_paused {
+                        (TransportIcon::Pause, accent_purple())
+                    } else {
+                        (TransportIcon::Play, accent_green())
+                    };
+                    if Self::draw_transport_button(
+                        ui,
+                        Vec2::new(38.0, 24.0),
+                        play_icon,
+                        play_bg,
+                        bg_dark(),
+                    ) {
+                        action = Some(ControlAction::TogglePause);
+                    }
+
+                    if Self::draw_transport_button(
+                        ui,
+                        Vec2::new(30.0, 24.0),
+                        TransportIcon::Stop,
+                        btn_bg,
+                        accent_red(),
+                    ) {
+                        action = Some(ControlAction::Stop);
+                    }
+
+                    if Self::draw_transport_button(
+                        ui,
+                        Vec2::new(30.0, 24.0),
+                        TransportIcon::Next,
+                        btn_bg,
+                        text_main(),
+                    ) {
+                        action = Some(ControlAction::Next);
+                    }
+
                     // Volume compact à droite
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.style_mut().spacing.slider_width = 48.0;
+                        ui.style_mut().spacing.slider_width = 75.0;
                         if ui
                             .add(egui::Slider::new(&mut self.volume, 0.0..=100.0).show_value(false))
                             .changed()
@@ -329,13 +333,14 @@ impl ControlsPane {
                             RichText::new(vol_lbl)
                                 .size(9.5)
                                 .strong()
-                                .color(ACCENT_CYAN)
+                                .color(accent_cyan())
                                 .monospace(),
                         );
                     });
                 });
             });
 
+            });
         action
     }
 }

@@ -1,7 +1,7 @@
 use crate::config::SavedTimestamp;
 use crate::controls::{ControlAction, ControlsPane};
 use crate::lang::LangManager;
-use crate::{ACCENT_CYAN, ACCENT_GREEN, ACCENT_PURPLE, ACCENT_RED, BG_CARD, BG_DARK, TEXT_MAIN, TEXT_MUTED};
+use crate::{accent_cyan, accent_green, accent_purple, accent_red, bg_card, bg_dark, text_main, text_muted};
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Pos2, Rect, RichText, Stroke, Vec2};
 use libmpv2::Mpv;
 use std::time::{Duration, Instant};
@@ -179,7 +179,7 @@ impl FullscreenControls {
         if ratio > 0.0 {
             let filled_w = track_rect.width() * ratio;
             let filled_rect = Rect::from_min_size(track_rect.min, Vec2::new(filled_w, track_h));
-            let fill_col = if is_playing { ACCENT_CYAN } else { ACCENT_PURPLE };
+            let fill_col = if is_playing { accent_cyan() } else { accent_purple() };
             p.rect_filled(filled_rect, CornerRadius::same(3), fill_col);
         }
 
@@ -187,8 +187,8 @@ impl FullscreenControls {
         let knob_x = track_rect.left() + track_rect.width() * ratio;
         let knob_center = Pos2::new(knob_x, rect.center().y);
         let knob_radius = if resp.hovered() || resp.dragged() { 7.0 } else { 5.5 };
-        p.circle_filled(knob_center, knob_radius, TEXT_MAIN);
-        p.circle_stroke(knob_center, knob_radius, Stroke::new(1.5_f32, ACCENT_PURPLE));
+        p.circle_filled(knob_center, knob_radius, text_main());
+        p.circle_stroke(knob_center, knob_radius, Stroke::new(1.5_f32, accent_purple()));
 
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -268,7 +268,7 @@ impl FullscreenControls {
                 egui::Frame::new()
                     .fill(Color32::from_rgba_unmultiplied(20, 22, 32, 220))
                     .corner_radius(CornerRadius::same(10))
-                    .stroke(Stroke::new(1.0_f32, ACCENT_PURPLE.linear_multiply(0.55)))
+                    .stroke(Stroke::new(1.0_f32, accent_purple().linear_multiply(0.55)))
                     .inner_margin(Vec2::new(14.0, 8.0))
                     .show(ui, |ui| {
                         let (pos, dur) = if is_playing {
@@ -287,7 +287,7 @@ impl FullscreenControls {
                             ui.label(
                                 RichText::new(Self::format_time(pos))
                                     .size(11.0)
-                                    .color(ACCENT_CYAN)
+                                    .color(accent_cyan())
                                     .monospace(),
                             );
 
@@ -301,7 +301,7 @@ impl FullscreenControls {
                             ui.label(
                                 RichText::new(Self::format_time(dur))
                                     .size(11.0)
-                                    .color(TEXT_MUTED)
+                                    .color(text_muted())
                                     .monospace(),
                             );
                         });
@@ -313,8 +313,8 @@ impl FullscreenControls {
                             if Self::draw_vector_button(
                                 ui,
                                 Vec2::new(30.0, 24.0),
-                                BG_CARD,
-                                TEXT_MAIN,
+                                bg_card(),
+                                text_main(),
                                 VectorIcon::Prev,
                                 "",
                             ) {
@@ -322,15 +322,15 @@ impl FullscreenControls {
                             }
 
                             let (play_icon, col) = if is_playing && !is_paused {
-                                (VectorIcon::Pause, ACCENT_PURPLE)
+                                (VectorIcon::Pause, accent_purple())
                             } else {
-                                (VectorIcon::Play, ACCENT_GREEN)
+                                (VectorIcon::Play, accent_green())
                             };
                             if Self::draw_vector_button(
                                 ui,
                                 Vec2::new(38.0, 24.0),
                                 col,
-                                BG_DARK,
+                                bg_dark(),
                                 play_icon,
                                 "",
                             ) {
@@ -340,8 +340,8 @@ impl FullscreenControls {
                             if Self::draw_vector_button(
                                 ui,
                                 Vec2::new(30.0, 24.0),
-                                BG_CARD,
-                                ACCENT_RED,
+                                bg_card(),
+                                accent_red(),
                                 VectorIcon::Stop,
                                 "",
                             ) {
@@ -351,8 +351,8 @@ impl FullscreenControls {
                             if Self::draw_vector_button(
                                 ui,
                                 Vec2::new(30.0, 24.0),
-                                BG_CARD,
-                                TEXT_MAIN,
+                                bg_card(),
+                                text_main(),
                                 VectorIcon::Next,
                                 "",
                             ) {
@@ -365,7 +365,7 @@ impl FullscreenControls {
                                     RichText::new(title)
                                         .size(12.5)
                                         .strong()
-                                        .color(TEXT_MAIN),
+                                        .color(text_main()),
                                 )
                                 .truncate(),
                             );
@@ -374,8 +374,8 @@ impl FullscreenControls {
                                 if Self::draw_vector_button(
                                     ui,
                                     Vec2::new(30.0, 24.0),
-                                    BG_CARD,
-                                    ACCENT_CYAN,
+                                    bg_card(),
+                                    accent_cyan(),
                                     VectorIcon::ExitFullscreen,
                                     &lang.t("Exit Fullscreen (f)"),
                                 ) {
@@ -391,16 +391,16 @@ impl FullscreenControls {
                                         RichText::new(&pl_label)
                                             .size(11.0)
                                             .strong()
-                                            .color(BG_DARK),
+                                            .color(bg_dark()),
                                     )
-                                    .fill(ACCENT_PURPLE)
+                                    .fill(accent_purple())
                                 } else {
                                     egui::Button::new(
                                         RichText::new(&pl_label)
                                             .size(11.0)
-                                            .color(ACCENT_PURPLE),
+                                            .color(accent_purple()),
                                     )
-                                    .fill(BG_CARD)
+                                    .fill(bg_card())
                                 };
                                 if ui
                                     .add_sized([92.0, 24.0], pl_btn)
@@ -424,7 +424,7 @@ impl FullscreenControls {
                                     RichText::new(vol_tag)
                                         .size(10.0)
                                         .strong()
-                                        .color(ACCENT_CYAN)
+                                        .color(accent_cyan())
                                         .monospace(),
                                 );
                             });

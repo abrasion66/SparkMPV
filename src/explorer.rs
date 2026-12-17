@@ -1,5 +1,5 @@
 use crate::detect::detect_media_format;
-use crate::{ACCENT_CYAN, ACCENT_ORANGE, ACCENT_PURPLE, ACCENT_RED, BG_CARD, BORDER_INACTIVE, TEXT_MAIN, TEXT_MUTED};
+use crate::{accent_cyan, accent_orange, accent_purple, accent_red, bg_card, border_inactive, text_main, text_muted};
 use crate::config::AppConfig;
 use crate::lang::LangManager;
 use crate::search::ExplorerSearch;
@@ -372,7 +372,7 @@ impl ExplorerPane {
             self.dragged_files.clear();
         }
 
-        let border_color = if is_focused { ACCENT_CYAN } else { BORDER_INACTIVE };
+        let border_color = if is_focused { accent_cyan() } else { border_inactive() };
         let border_width = if is_focused { 1.5 } else { 1.0 };
         let fill_color = ui.style().visuals.window_fill;
 
@@ -408,9 +408,9 @@ impl ExplorerPane {
                                         .size(11.0)
                                         .strong()
                                         .monospace()
-                                        .color(if active { BG_CARD } else { ACCENT_CYAN }),
+                                        .color(if active { bg_card() } else { accent_cyan() }),
                                 )
-                                .fill(if active { ACCENT_CYAN } else { BG_CARD }),
+                                .fill(if active { accent_cyan() } else { bg_card() }),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
@@ -428,9 +428,9 @@ impl ExplorerPane {
                                         .size(11.0)
                                         .strong()
                                         .monospace()
-                                        .color(if active { BG_CARD } else { ACCENT_ORANGE }),
+                                        .color(if active { bg_card() } else { accent_cyan() }),
                                 )
-                                .fill(if active { ACCENT_ORANGE } else { BG_CARD }),
+                                .fill(if active { accent_cyan() } else { bg_card() }),
                             )
                             .on_hover_text(vol_path.to_string_lossy().as_ref())
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -447,7 +447,7 @@ impl ExplorerPane {
                     egui::Label::new(
                         RichText::new(path_str.as_ref())
                             .size(11.0)
-                            .color(ACCENT_ORANGE)
+                            .color(accent_cyan())
                             .monospace(),
                     )
                     .truncate(),
@@ -456,7 +456,7 @@ impl ExplorerPane {
 
                 if !self.confirm_del.is_empty() {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("Supprimer {} élément(s) ?", self.confirm_del.len())).size(11.0).color(ACCENT_RED).strong());
+                        ui.label(RichText::new(format!("Supprimer {} élément(s) ?", self.confirm_del.len())).size(11.0).color(accent_red()).strong());
                         if ui.button("Oui").clicked() { self.exec_delete(); }
                         if ui.button("Non").clicked() { self.confirm_del.clear(); }
                     });
@@ -515,16 +515,16 @@ impl ExplorerPane {
 
                             let (badge, badge_color, text_color) = if is_dir {
                                 if entry_name == ".." {
-                                    ("[UP]".to_string(), ACCENT_ORANGE, ACCENT_ORANGE)
+                                    ("[UP]".to_string(), accent_cyan(), accent_cyan())
                                 } else {
-                                    ("[DIR]".to_string(), ACCENT_ORANGE, ACCENT_ORANGE)
+                                    ("[DIR]".to_string(), accent_cyan(), accent_cyan())
                                 }
                             } else {
                                 let fmt = format_tag.as_deref().unwrap_or("MED");
                                 let col = if in_playlist {
-                                    ACCENT_PURPLE
+                                    accent_purple()
                                 } else {
-                                    TEXT_MAIN
+                                    text_main()
                                 };
                                 (format!("[{}]", fmt), col, col)
                             };
@@ -562,7 +562,7 @@ impl ExplorerPane {
                                         self.rename_focus = true;
                                         ui.close();
                                     }
-                                    if ui.button(RichText::new("Supprimer").color(ACCENT_RED)).clicked() {
+                                    if ui.button(RichText::new("Supprimer").color(accent_red())).clicked() {
                                         self.confirm_del = self.selected_indices.iter().filter_map(|&x| self.entries.get(x)).filter(|e| e.name != "..").map(|e| e.path.clone()).collect();
                                         ui.close();
                                     }
@@ -587,9 +587,9 @@ impl ExplorerPane {
                             }
 
                             let bg = if is_selected {
-                                ACCENT_CYAN.linear_multiply(0.22)
+                                accent_cyan().linear_multiply(0.22)
                             } else if hovered {
-                                BG_CARD
+                                bg_card()
                             } else {
                                 egui::Color32::TRANSPARENT
                             };
@@ -601,7 +601,7 @@ impl ExplorerPane {
                                 ui.painter().rect_stroke(
                                     rect,
                                     CornerRadius::same(4),
-                                    Stroke::new(1.0_f32, ACCENT_CYAN),
+                                    Stroke::new(1.0_f32, accent_cyan()),
                                     egui::StrokeKind::Inside,
                                 );
                             }
@@ -613,7 +613,7 @@ impl ExplorerPane {
                                         RichText::new(&badge)
                                             .size(11.5)
                                             .color(if is_selected {
-                                                ACCENT_CYAN
+                                                accent_cyan()
                                             } else {
                                                 badge_color
                                             })
@@ -631,7 +631,7 @@ impl ExplorerPane {
                                         egui::Label::new(
                                             RichText::new(&entry_name).size(12.5).color(
                                                 if is_selected {
-                                                    ACCENT_CYAN
+                                                    accent_cyan()
                                                 } else {
                                                     text_color
                                                 },
@@ -647,7 +647,7 @@ impl ExplorerPane {
 
                         if self.entries.is_empty() {
                             ui.label(
-                                RichText::new(lang.t("Empty Folder")).color(TEXT_MUTED),
+                                RichText::new(lang.t("Empty Folder")).color(text_muted()),
                             );
                         }
 
@@ -678,15 +678,15 @@ impl ExplorerPane {
                     .interactable(false)
                     .show(ui.ctx(), |ui| {
                         egui::Frame::new()
-                            .fill(BG_CARD)
+                            .fill(bg_card())
                             .corner_radius(CornerRadius::same(6))
-                            .stroke(Stroke::new(1.5, ACCENT_PURPLE))
+                            .stroke(Stroke::new(1.5, accent_purple()))
                             .inner_margin(Vec2::new(10.0, 5.0))
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new(label)
                                         .size(12.0)
-                                        .color(ACCENT_PURPLE)
+                                        .color(accent_purple())
                                         .strong(),
                                 );
                             });

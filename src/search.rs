@@ -1,6 +1,6 @@
 use crate::detect::detect_media_format;
 use crate::explorer::DirEntryItem;
-use crate::{ACCENT_CYAN, ACCENT_RED, BG_CARD, TEXT_MAIN};
+use crate::{accent_cyan, accent_red, bg_card, text_main};
 use eframe::egui::{self, CornerRadius, Key, RichText, Stroke, Vec2};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -109,18 +109,18 @@ impl ExplorerSearch {
         let mut changed = false;
         let mut closed = false;
         egui::Frame::new()
-            .fill(BG_CARD)
+            .fill(bg_card())
             .corner_radius(CornerRadius::same(4))
-            .stroke(Stroke::new(1.0, ACCENT_CYAN))
+            .stroke(Stroke::new(1.0, accent_cyan()))
             .inner_margin(Vec2::new(6.0, 4.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("🔍").size(11.5).color(ACCENT_CYAN));
+                    ui.label(RichText::new("🔍").size(11.5).color(accent_cyan()));
                     let te = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
                             .hint_text("+mot1 mot2 -exclure")
                             .desired_width((ui.available_width() - 28.0).max(40.0))
-                            .text_color(TEXT_MAIN),
+                            .text_color(text_main()),
                     );
                     if self.focus_needed {
                         te.request_focus();
@@ -130,7 +130,7 @@ impl ExplorerSearch {
                         self.ensure_cache(root);
                         changed = true;
                     }
-                    if ui.input(|i| i.key_pressed(Key::Escape)) || ui.button(RichText::new("✕").size(11.0).color(ACCENT_RED)).clicked() {
+                    if ui.input(|i| i.key_pressed(Key::Escape)) || ui.button(RichText::new("✕").size(11.0).color(accent_red())).clicked() {
                         self.close();
                         closed = true;
                     }

@@ -1,4 +1,4 @@
-use crate::{ACCENT_CYAN, ACCENT_GREEN, ACCENT_ORANGE, ACCENT_PURPLE, ACCENT_RED, BG_CARD, BG_DARK, TEXT_MAIN};
+use crate::{accent_cyan, accent_green, accent_orange, accent_purple, accent_red, bg_card, bg_dark, text_main};
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Pos2, Rect, RichText, Stroke, Vec2};
 use libmpv2::Mpv;
 use std::io::Read;
@@ -151,26 +151,26 @@ impl VuMeter {
         for i in 0..NUM_BARS {
             let x = rect.left() + i as f32 * (bar_w + gap);
             let active_h = rect.height() * self.bars[i];
-            p.rect_filled(Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(bar_w, rect.height())), CornerRadius::same(2), BG_DARK.linear_multiply(0.75));
+            p.rect_filled(Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(bar_w, rect.height())), CornerRadius::same(2), bg_dark().linear_multiply(0.75));
             let mut y = rect.bottom();
             while y - seg_h >= rect.top() {
                 let h_from_bot = rect.bottom() - y;
                 if h_from_bot < active_h {
                     let r = (h_from_bot / rect.height()).clamp(0.0, 1.0);
-                    let col = if r > 0.82 { ACCENT_RED } else if r > 0.62 { ACCENT_ORANGE } else if r > 0.35 { ACCENT_GREEN } else { ACCENT_CYAN };
+                    let col = if r > 0.82 { accent_red() } else if r > 0.62 { accent_orange() } else if r > 0.35 { accent_green() } else { accent_cyan() };
                     p.rect_filled(Rect::from_min_size(Pos2::new(x, y - seg_h), Vec2::new(bar_w, seg_h)), CornerRadius::same(1), col);
                 }
                 y -= seg_h + 1.5;
             }
             if self.peaks[i] > 0.02 {
                 let py = (rect.bottom() - rect.height() * self.peaks[i]).clamp(rect.top(), rect.bottom() - 2.0);
-                p.rect_filled(Rect::from_min_size(Pos2::new(x, py), Vec2::new(bar_w, 2.0)), CornerRadius::same(1), if self.peaks[i] > 0.82 { ACCENT_RED } else { TEXT_MAIN });
+                p.rect_filled(Rect::from_min_size(Pos2::new(x, py), Vec2::new(bar_w, 2.0)), CornerRadius::same(1), if self.peaks[i] > 0.82 { accent_red() } else { text_main() });
             }
         }
     }
 
     fn draw_onde(&self, p: &egui::Painter, rect: Rect) {
-        p.rect_filled(rect, CornerRadius::same(4), BG_DARK.linear_multiply(0.85));
+        p.rect_filled(rect, CornerRadius::same(4), bg_dark().linear_multiply(0.85));
         let mid_y = rect.center().y;
         p.line_segment([Pos2::new(rect.left(), mid_y), Pos2::new(rect.right(), mid_y)], Stroke::new(1.0, Color32::from_rgb(42, 48, 70)));
         let samples = self.audio.lock().map(|g| g.samples.clone()).unwrap_or_default();
@@ -184,12 +184,12 @@ impl VuMeter {
             if y.is_finite() { pts.push(Pos2::new(x, y)); }
         }
         if pts.len() >= 2 {
-            p.add(egui::Shape::line(pts, Stroke::new(2.0, ACCENT_CYAN)));
+            p.add(egui::Shape::line(pts, Stroke::new(2.0, accent_cyan())));
         }
     }
 
     fn draw_flip_3d(&self, p: &egui::Painter, rect: Rect) {
-        p.rect_filled(rect, CornerRadius::same(4), BG_DARK.linear_multiply(0.88));
+        p.rect_filled(rect, CornerRadius::same(4), bg_dark().linear_multiply(0.88));
         let mid_y = rect.center().y;
         p.line_segment([Pos2::new(rect.left() + 8.0, mid_y), Pos2::new(rect.right() - 8.0, mid_y)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(100, 120, 160, 45)));
 
@@ -226,14 +226,14 @@ let front = cos_a >= 0.0;
 let col = if scale_y < 0.22 {
 Color32::WHITE
 } else if front {
-if lvl > 0.45 { ACCENT_CYAN } else { TEXT_MAIN }
+if lvl > 0.45 { accent_cyan() } else { text_main() }
 } else {
-if lvl > 0.45 { ACCENT_ORANGE } else { ACCENT_PURPLE }
+if lvl > 0.45 { accent_orange() } else { accent_purple() }
 };
 
 let card_h = base_h * scale_y;
 let card = Rect::from_center_size(Pos2::new(x, mid_y), Vec2::new(cell_w - 3.0, card_h));
-p.rect_filled(card, CornerRadius::same(2), BG_CARD.linear_multiply(if front { 1.15 } else { 0.85 }));
+p.rect_filled(card, CornerRadius::same(2), bg_card().linear_multiply(if front { 1.15 } else { 0.85 }));
 p.rect_stroke(card, CornerRadius::same(2), Stroke::new(1.0, col.linear_multiply(0.45)), egui::StrokeKind::Inside);
 
 // Rendu de la lettre comprimée verticalement via glyphe texte + barre d'axe
@@ -253,17 +253,17 @@ p.line_segment([Pos2::new(x - cell_w * 0.38, mid_y), Pos2::new(x + cell_w * 0.38
         if active { ui.ctx().request_repaint(); }
 
         egui::Frame::new()
-            .fill(BG_CARD)
+            .fill(bg_card())
             .corner_radius(CornerRadius::same(6))
-            .stroke(Stroke::new(1.0, ACCENT_CYAN.linear_multiply(0.30)))
+            .stroke(Stroke::new(1.0, accent_cyan().linear_multiply(0.30)))
             .inner_margin(Vec2::new(8.0, 6.0))
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("VU-METER").size(10.5).strong().color(ACCENT_CYAN).monospace());
+                    ui.label(RichText::new("VU-METER").size(10.5).strong().color(accent_cyan()).monospace());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         egui::ComboBox::from_id_salt("vu_meter_mode")
-                            .selected_text(RichText::new(self.mode.label()).size(10.5).strong().color(ACCENT_PURPLE))
+                            .selected_text(RichText::new(self.mode.label()).size(10.5).strong().color(accent_purple()))
                             .width(125.0)
                             .show_ui(ui, |ui| {
                                 for m in VuMeterMode::all() {

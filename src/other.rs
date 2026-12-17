@@ -1,8 +1,8 @@
 use crate::lang::LangManager;
 use crate::vu_meter::VuMeter;
 use crate::{
-    ACCENT_CYAN, ACCENT_GREEN, ACCENT_ORANGE, ACCENT_PURPLE, BG_CARD, BORDER_INACTIVE,
-    TEXT_MAIN, TEXT_MUTED,
+    accent_cyan, accent_green, accent_orange, accent_purple, bg_card, border_inactive,
+    text_main, text_muted,
 };
 use eframe::egui::{self, CornerRadius, CursorIcon, RichText, Stroke, Vec2};
 use libmpv2::Mpv;
@@ -350,7 +350,7 @@ impl OtherPane {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(RichText::new(label).size(10.0).color(TEXT_MUTED));
+                    ui.label(RichText::new(label).size(10.0).color(text_muted()));
                     ui.label(
                         RichText::new(value)
                             .size(11.0)
@@ -382,7 +382,7 @@ impl OtherPane {
         let bg = if is_selected {
             accent.linear_multiply(0.22)
         } else if hovered {
-            BG_CARD
+            bg_card()
         } else {
             egui::Color32::TRANSPARENT
         };
@@ -406,7 +406,7 @@ impl OtherPane {
                 ui.label(
                     RichText::new(bullet)
                         .size(11.0)
-                        .color(if is_selected { accent } else { TEXT_MUTED }),
+                        .color(if is_selected { accent } else { text_muted() }),
                 );
 
                 if let Some(t) = tag {
@@ -423,7 +423,7 @@ impl OtherPane {
                     egui::Label::new(
                         RichText::new(title)
                             .size(12.0)
-                            .color(if is_selected { TEXT_MAIN } else { TEXT_MUTED }),
+                            .color(if is_selected { text_main() } else { text_muted() }),
                     )
                     .truncate(),
                 );
@@ -434,7 +434,7 @@ impl OtherPane {
                             ui.label(
                                 RichText::new(extra)
                                     .size(10.0)
-                                    .color(TEXT_MUTED)
+                                    .color(text_muted())
                                     .monospace(),
                             );
                         });
@@ -458,7 +458,7 @@ impl OtherPane {
         self.sync_from_mpv(mpv, lang);
 
         let is_playing = !self.last_path.is_empty();
-        let border_color = if is_focused { ACCENT_ORANGE } else { BORDER_INACTIVE };
+        let border_color = if is_focused { accent_orange() } else { border_inactive() };
         let border_width = if is_focused { 1.5 } else { 1.0 };
         let fill_color = ui.style().visuals.window_fill;
 
@@ -478,30 +478,30 @@ impl OtherPane {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                         let (badge, badge_col) = if is_playing && !is_paused {
-                            (format!("● {}", lang.t("Playing").to_uppercase()), ACCENT_GREEN)
+                            (format!("● {}", lang.t("Playing").to_uppercase()), accent_green())
                         } else if is_playing {
-                            (format!("❚❚ {}", lang.t("Paused").to_uppercase()), ACCENT_PURPLE)
+                            (format!("❚❚ {}", lang.t("Paused").to_uppercase()), accent_purple())
                         } else {
-                            (format!("■ {}", lang.t("Stopped").to_uppercase()), TEXT_MUTED)
+                            (format!("■ {}", lang.t("Stopped").to_uppercase()), text_muted())
                         };
                         ui.label(RichText::new(badge).size(11.0).strong().color(badge_col));
 
                         if is_playing {
-                            Self::draw_meta_badge(ui, &lang.t("Format"), &self.file_format, ACCENT_ORANGE);
-                            Self::draw_meta_badge(ui, &lang.t("Video"), &self.video_codec, ACCENT_PURPLE);
+                            Self::draw_meta_badge(ui, &lang.t("Format"), &self.file_format, accent_orange());
+                            Self::draw_meta_badge(ui, &lang.t("Video"), &self.video_codec, accent_purple());
                             let audio_display = if self.audio_channels.is_empty() {
                                 self.audio_codec.clone()
                             } else {
                                 format!("{} • {}", self.audio_codec, self.audio_channels)
                             };
-                            Self::draw_meta_badge(ui, &lang.t("Audio"), &audio_display, ACCENT_CYAN);
+                            Self::draw_meta_badge(ui, &lang.t("Audio"), &audio_display, accent_cyan());
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
                                 RichText::new("GPU • LIBMPV")
                                     .size(10.0)
-                                    .color(ACCENT_CYAN)
+                                    .color(accent_cyan())
                                     .monospace(),
                             );
                         });
@@ -524,12 +524,12 @@ impl OtherPane {
                                 RichText::new(sub_lbl)
                                     .size(11.0)
                                     .strong()
-                                    .color(if sub_active { BG_CARD } else { ACCENT_CYAN }),
+                                    .color(if sub_active { bg_card() } else { accent_cyan() }),
                             )
                             .fill(if sub_active {
-                                ACCENT_CYAN
+                                accent_cyan()
                             } else {
-                                BG_CARD
+                                bg_card()
                             }),
                         )
                         .clicked()
@@ -549,12 +549,12 @@ impl OtherPane {
                                 RichText::new(aud_lbl)
                                     .size(11.0)
                                     .strong()
-                                    .color(if aud_active { BG_CARD } else { ACCENT_GREEN }),
+                                    .color(if aud_active { bg_card() } else { accent_green() }),
                             )
                             .fill(if aud_active {
-                                ACCENT_GREEN
+                                accent_green()
                             } else {
-                                BG_CARD
+                                bg_card()
                             }),
                         )
                         .clicked()
@@ -574,12 +574,12 @@ impl OtherPane {
                                 RichText::new(ch_lbl)
                                     .size(11.0)
                                     .strong()
-                                    .color(if ch_active { BG_CARD } else { ACCENT_PURPLE }),
+                                    .color(if ch_active { bg_card() } else { accent_purple() }),
                             )
                             .fill(if ch_active {
-                                ACCENT_PURPLE
+                                accent_purple()
                             } else {
-                                BG_CARD
+                                bg_card()
                             }),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -602,13 +602,13 @@ impl OtherPane {
                                 ui.label(
                                     RichText::new(lang.t("Disabled"))
                                         .size(11.5)
-                                        .color(TEXT_MUTED),
+                                        .color(text_muted()),
                                 );
                             } else {
                                 if Self::draw_track_row(
                                     ui,
                                     self.selected_sub_id == 0,
-                                    ACCENT_CYAN,
+                                    accent_cyan(),
                                     None,
                                     &lang.t("Disabled"),
                                     None,
@@ -622,7 +622,7 @@ impl OtherPane {
                                     if Self::draw_track_row(
                                         ui,
                                         self.selected_sub_id == s.id,
-                                        ACCENT_CYAN,
+                                        accent_cyan(),
                                         Some(&s.lang),
                                         &s.title,
                                         None,
@@ -642,7 +642,7 @@ impl OtherPane {
                                 if Self::draw_track_row(
                                     ui,
                                     self.selected_audio_id == a.id,
-                                    ACCENT_GREEN,
+                                    accent_green(),
                                     Some(&a.lang),
                                     &a.title,
                                     Some(&a.extra),
@@ -660,7 +660,7 @@ impl OtherPane {
                                 ui.label(
                                     RichText::new(lang.t("None"))
                                         .size(11.5)
-                                        .color(TEXT_MUTED),
+                                        .color(text_muted()),
                                 );
                             }
                             let mut clicked_chapter = None;
@@ -670,7 +670,7 @@ impl OtherPane {
                                 if Self::draw_track_row(
                                     ui,
                                     self.current_chapter == ch.index,
-                                    ACCENT_PURPLE,
+                                    accent_purple(),
                                     Some(&num_tag),
                                     &ch.title,
                                     Some(&time_str),

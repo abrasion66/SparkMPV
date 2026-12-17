@@ -2,7 +2,7 @@ use crate::config::AppConfig;
 use crate::lang::LangManager;
 use crate::playlist::{PlaylistAction, PlaylistPane};
 use crate::{
-    ACCENT_GREEN, ACCENT_PURPLE, ACCENT_RED, BG_CARD, TEXT_MAIN, TEXT_MUTED,
+    accent_green, accent_purple, accent_red, bg_card, text_main, text_muted,
 };
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Rect, RichText, Stroke, Vec2};
 
@@ -71,14 +71,14 @@ impl PlaylistOverlay {
                 egui::Frame::new()
                     .fill(Color32::from_rgba_unmultiplied(28, 31, 44, 195))
                     .corner_radius(CornerRadius::same(8))
-                    .stroke(Stroke::new(2.0_f32, ACCENT_PURPLE))
+                    .stroke(Stroke::new(2.0_f32, accent_purple()))
                     .inner_margin(10.0)
                     .show(ui, |ui| {
                         ui.set_min_size(ui.available_size());
 
                         // En-tête identique au panneau 1. PLAYLIST
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("▶ ").color(ACCENT_PURPLE).strong());
+                            ui.label(RichText::new("▶ ").color(accent_purple()).strong());
                             let header = format!(
                                 "1. {} ({})",
                                 lang.t("Playlist (p)").to_uppercase(),
@@ -88,7 +88,7 @@ impl PlaylistOverlay {
                                 RichText::new(header)
                                     .size(12.0)
                                     .strong()
-                                    .color(ACCENT_PURPLE),
+                                    .color(accent_purple()),
                             );
                         });
                         ui.separator();
@@ -143,9 +143,9 @@ impl PlaylistOverlay {
                                     }
 
                                     let bg = if is_selected {
-                                        ACCENT_PURPLE.linear_multiply(0.28)
+                                        accent_purple().linear_multiply(0.28)
                                     } else if hovered {
-                                        BG_CARD
+                                        bg_card()
                                     } else {
                                         Color32::TRANSPARENT
                                     };
@@ -157,7 +157,7 @@ impl PlaylistOverlay {
                                         ui.painter().rect_stroke(
                                             rect,
                                             CornerRadius::same(4),
-                                            Stroke::new(1.0_f32, ACCENT_PURPLE),
+                                            Stroke::new(1.0_f32, accent_purple()),
                                             egui::StrokeKind::Inside,
                                         );
                                     }
@@ -177,9 +177,9 @@ impl PlaylistOverlay {
                                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                                     }
                                     let del_col = if del_resp.hovered() {
-                                        ACCENT_RED
+                                        accent_red()
                                     } else {
-                                        TEXT_MUTED
+                                        text_muted()
                                     };
                                     ui.painter().text(
                                         del_rect.center(),
@@ -203,7 +203,7 @@ impl PlaylistOverlay {
                                             f.layout_no_wrap(
                                                 ts_str.clone(),
                                                 egui::FontId::monospace(11.0),
-                                                ACCENT_PURPLE,
+                                                accent_purple(),
                                             )
                                         });
                                         let ts_w = ts_galley.size().x;
@@ -211,17 +211,17 @@ impl PlaylistOverlay {
                                             content_rect.right() - ts_w,
                                             content_rect.center().y - ts_galley.size().y * 0.5,
                                         );
-                                        ui.painter().galley(ts_pos, ts_galley, ACCENT_PURPLE);
+                                        ui.painter().galley(ts_pos, ts_galley, accent_purple());
                                         content_rect.max.x =
                                             (content_rect.right() - ts_w - 14.0).max(content_rect.min.x);
                                     }
 
                                     let title_col = if is_playing {
-                                        ACCENT_GREEN
+                                        accent_green()
                                     } else if is_selected {
-                                        ACCENT_PURPLE
+                                        accent_purple()
                                     } else {
-                                        TEXT_MAIN
+                                        text_main()
                                     };
 
                                     ui.scope_builder(
@@ -229,10 +229,10 @@ impl PlaylistOverlay {
                                         |ui| {
                                             ui.horizontal_centered(|ui| {
                                                 let prefix = if is_playing {
-                                                    RichText::new("▶").color(ACCENT_GREEN).strong()
+                                                    RichText::new("▶").color(accent_green()).strong()
                                                 } else {
                                                     RichText::new(format!("{:02}.", i + 1))
-                                                        .color(TEXT_MUTED)
+                                                        .color(text_muted())
                                                         .monospace()
                                                 };
                                                 ui.label(prefix);

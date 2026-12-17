@@ -84,9 +84,9 @@ pub struct SparkPlayerApp {
 
 impl SparkPlayerApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        setup_theme(&cc.egui_ctx);
-
         let config = AppConfig::load();
+        set_active_theme(&config.theme);
+        setup_theme(&cc.egui_ctx);
         let lang = LangManager::new(&config.language);
 
         let mpv = Mpv::with_initializer(|init| {
@@ -140,14 +140,14 @@ impl SparkPlayerApp {
         let (pl_px, ex_px) = ctx.fonts_mut(|f| {
             let font = egui::FontId::proportional(13.0);
             let p_w = if let Some(name) = pl_longest {
-                f.layout_no_wrap(name.to_string(), font.clone(), TEXT_MAIN)
+                f.layout_no_wrap(name.to_string(), font.clone(), text_main())
                     .size()
                     .x
             } else {
                 0.0
             };
             let e_w = if let Some(name) = ex_longest {
-                f.layout_no_wrap(name, font, TEXT_MAIN).size().x
+                f.layout_no_wrap(name, font, text_main()).size().x
             } else {
                 0.0
             };
@@ -316,7 +316,7 @@ matches.push(p);
 }
 }
 
-if matches.len() <= 1 && matches.first() == Some(&ref_file) { return Vec::new(); }
+if matches.len() <= 1 && matches.first() == Some(&ref_file.to_path_buf()) { return Vec::new(); }
         matches.sort_by(|a, b| {
 a.file_name()
 .unwrap_or_default()
@@ -511,6 +511,7 @@ impl Drop for SparkPlayerApp {
 
 impl eframe::App for SparkPlayerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if theme::is_noctalia_active() { setup_theme(ui.ctx()); ui.ctx().request_repaint_after(std::time::Duration::from_millis(400)); }
         self.sync_playback_state();
 
         if self.playlist.current_index.is_some() && !self.player.is_paused {
@@ -608,7 +609,7 @@ impl eframe::App for SparkPlayerApp {
         let central_bg = if self.fs_overlay.active {
             Color32::TRANSPARENT
         } else {
-            BG_DARK
+            bg_dark()
         };
 
         egui::CentralPanel::default()
@@ -698,7 +699,7 @@ impl eframe::App for SparkPlayerApp {
 
                             let clicked = render_panel_frame(
                                 &format!("3. {}", self.lang.t("Player")),
-                                ACCENT_GREEN,
+                                accent_green(),
                                 self.active_pane == ActivePane::Player || player_drop_hover,
                                 ui,
 
@@ -712,7 +713,7 @@ impl eframe::App for SparkPlayerApp {
                                         None
                                     };
 
-                                    let video_h = (ui.available_height() - 40.0).max(40.0);
+                                    let video_h = (ui.available_height() - 68.0).max(40.0);
                                     ui.allocate_ui(Vec2::new(ui.available_width(), video_h), |ui| {
                                         if !self.fs_overlay.active {
                                             self.player.ui(ui, is_playing, &self.lang);

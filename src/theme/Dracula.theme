@@ -1,0 +1,12 @@
+# Spark-MPV Theme: Dracula
+bg_dark = #1e1f29
+bg_panel = #282a36
+bg_card = #44475a
+border_inactive = #6272a4
+accent_purple = #bd93f9
+accent_cyan = #8be9fd
+accent_green = #50fa7b
+accent_orange = #ffb86c
+accent_red = #ff5555
+text_main = #f8f8f2
+text_muted = #6272a4

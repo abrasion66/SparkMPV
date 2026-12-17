@@ -1,0 +1,12 @@
+# Spark-MPV Theme: Catppuccin Mocha
+bg_dark = #181825
+bg_panel = #1e1e2e
+bg_card = #313244
+border_inactive = #45475a
+accent_purple = #cba6f7
+accent_cyan = #89dceb
+accent_green = #a6e3a1
+accent_orange = #fab387
+accent_red = #f38ba8
+text_main = #cdd6f4
+text_muted = #a6adc8

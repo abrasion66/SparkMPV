@@ -10,6 +10,7 @@ pub struct SavedTimestamp {
 
 pub struct AppConfig {
     pub language: String,
+    pub theme: String,
     pub last_dir: PathBuf,
     pub timestamps: HashMap<String, SavedTimestamp>,
 }
@@ -41,6 +42,7 @@ impl AppConfig {
 
         let mut cfg = Self {
             language: "default".to_string(),
+            theme: "Tokyo Night".to_string(),
             last_dir: default_dir,
             timestamps: Self::load_timestamps(),
         };
@@ -55,9 +57,8 @@ impl AppConfig {
                     let key = k.trim();
                     let val = v.trim();
                     match key {
-                        "language" if !val.is_empty() => {
-                            cfg.language = val.to_string();
-                        }
+                        "language" if !val.is_empty() => { cfg.language = val.to_string(); }
+                        "theme" if !val.is_empty() => { cfg.theme = val.to_string(); }
                         "last_dir" if !val.is_empty() => {
                             let p = PathBuf::from(val);
                             if p.is_dir() {
@@ -77,9 +78,11 @@ impl AppConfig {
         let content = format!(
             "# Spark-MPV Configuration
 language = {}
+theme = {}
 last_dir = {}
 ",
             self.language,
+            self.theme,
             self.last_dir.to_string_lossy()
         );
         let _ = fs::write(Self::config_path(), content);
@@ -171,3 +174,5 @@ last_dir = {}
         }
     }
 }
+
+impl AppConfig { pub fn set_theme(&mut self, t: impl Into<String>) { self.theme = t.into(); self.save(); } }

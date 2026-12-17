@@ -1,0 +1,12 @@
+# Spark-MPV Theme: Solarized Dark
+bg_dark = #00212b
+bg_panel = #002b36
+bg_card = #073642
+border_inactive = #586e75
+accent_purple = #6c71c4
+accent_cyan = #2aa198
+accent_green = #859900
+accent_orange = #cb4b16
+accent_red = #dc322f
+text_main = #93a1a1
+text_muted = #657b83

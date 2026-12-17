@@ -1,6 +1,6 @@
 use crate::config::AppConfig;
 use crate::lang::LangManager;
-use crate::{ACCENT_CYAN, ACCENT_ORANGE, ACCENT_PURPLE, ACCENT_RED, BG_CARD, BG_PANEL, BORDER_INACTIVE, TEXT_MAIN, TEXT_MUTED};
+use crate::{accent_cyan, accent_orange, accent_purple, accent_red, bg_card, bg_panel, border_inactive, text_main, text_muted};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2};
 
 const SPARK_BANNER: &str = "╔═╗╔═╗╔═╗╦═╗╦╔═   ╔╦╗╔═╗╦  ╦
@@ -51,8 +51,8 @@ impl MenuBar {
             .exact_size(64.0)
             .frame(
                 egui::Frame::new()
-                    .fill(BG_PANEL)
-                    .stroke(Stroke::new(1.0_f32, BORDER_INACTIVE))
+                    .fill(bg_panel())
+                    .stroke(Stroke::new(1.0_f32, border_inactive()))
                     .inner_margin(Vec2::new(10.0, 6.0)),
             )
             .show(ui, |ui| {
@@ -93,19 +93,19 @@ let front = cos_a >= 0.0;
 let col = if scale_y < 0.22 {
 Color32::WHITE
 } else if front {
-ACCENT_CYAN
+accent_cyan()
 } else {
-ACCENT_PURPLE
+accent_purple()
 };
 
 let card_h = base_h * scale_y;
 let card = Rect::from_center_size(Pos2::new(x, mid_y), Vec2::new(cell_w - 3.0, card_h));
-painter.rect_filled(card, CornerRadius::same(3), BG_CARD.linear_multiply(if front { 1.15 } else { 0.85 }));
+painter.rect_filled(card, CornerRadius::same(3), bg_card().linear_multiply(if front { 1.15 } else { 0.85 }));
 painter.rect_stroke(card, CornerRadius::same(3), Stroke::new(1.0, col.linear_multiply(0.5)), egui::StrokeKind::Inside);
 
 if scale_y > 0.24 {
 let font_sz = (base_h * 0.78 * scale_y.sqrt()).clamp(8.0, 32.0);
-painter.text(Pos2::new(x, mid_y), egui::Align2::CENTER_CENTER, ch.to_string(), egui::FontId::proportional(font_sz), if front { TEXT_MAIN } else { ACCENT_ORANGE });
+painter.text(Pos2::new(x, mid_y), egui::Align2::CENTER_CENTER, ch.to_string(), egui::FontId::proportional(font_sz), if front { text_main() } else { accent_orange() });
 } else {
 painter.line_segment([Pos2::new(x - cell_w * 0.4, mid_y), Pos2::new(x + cell_w * 0.4, mid_y)], Stroke::new(2.5, Color32::WHITE));
 }
@@ -118,7 +118,7 @@ painter.line_segment([Pos2::new(x - cell_w * 0.4, mid_y), Pos2::new(x + cell_w *
                             ui.label(
                                 RichText::new(SPARK_BANNER)
                                     .size(font_sz)
-                                    .color(ACCENT_PURPLE)
+                                    .color(accent_purple())
                                     .monospace()
                                     .strong(),
                             );
@@ -131,7 +131,7 @@ painter.line_segment([Pos2::new(x - cell_w * 0.4, mid_y), Pos2::new(x + cell_w *
                             ui.label(
                                 RichText::new("⚡ SPARK-MPV")
                                     .size(12.0)
-                                    .color(ACCENT_PURPLE)
+                                    .color(accent_purple())
                                     .strong()
                                     .monospace(),
                             );
@@ -148,7 +148,7 @@ painter.line_segment([Pos2::new(x - cell_w * 0.4, mid_y), Pos2::new(x + cell_w *
                                 if ui
                                     .button(
                                         RichText::new(format!("🚪 {}", lang.t("Quit (q)")))
-                                            .color(ACCENT_RED),
+                                            .color(accent_red()),
                                     )
                                     .clicked()
                                 {
@@ -173,12 +173,16 @@ painter.line_segment([Pos2::new(x - cell_w * 0.4, mid_y), Pos2::new(x + cell_w *
 
                                 ui.separator();
                                 ui.menu_button(format!("🎨 {}", lang.t("Theme (t)")), |ui| {
-                                    ui.add_enabled(false, egui::Button::new("● Tokyo Night (Active)"));
-                                    ui.add_enabled(false, egui::Button::new("Catppuccin Mocha"));
-                                    ui.add_enabled(false, egui::Button::new("Gruvbox Dark"));
-                                });
-
-                                ui.menu_button(format!("📐 {}", lang.t("Layout (y)")), |ui| {
+                                for t_name in crate::available_themes() {
+                                    if ui.selectable_label(config.theme == t_name, &t_name).clicked() {
+                                        crate::set_active_theme(&t_name);
+                                        crate::setup_theme(ui.ctx());
+                                        config.set_theme(t_name);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.menu_button(format!("📐 {}", lang.t("Layout (y)")), |ui| {
                                     ui.add_enabled(false, egui::Button::new("● 4 Equal Panes"));
                                     ui.add_enabled(false, egui::Button::new("Theater Mode"));
                                 });
@@ -219,34 +223,34 @@ painter.line_segment([Pos2::new(x - cell_w * 0.4, mid_y), Pos2::new(x + cell_w *
                 .backdrop_color(Color32::from_black_alpha(175))
                 .frame(
                     egui::Frame::window(ui.style())
-                        .fill(BG_PANEL)
-                        .stroke(Stroke::new(1.5, ACCENT_PURPLE))
+                        .fill(bg_panel())
+                        .stroke(Stroke::new(1.5, accent_purple()))
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Vec2::new(22.0, 18.0)),
                 )
                 .show(ui.ctx(), |ui| {
                     ui.set_min_width(310.0);
                     egui::Frame::new()
-                        .fill(BG_CARD)
-                        .stroke(Stroke::new(1.0, ACCENT_CYAN))
+                        .fill(bg_card())
+                        .stroke(Stroke::new(1.0, accent_cyan()))
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(Vec2::new(16.0, 10.0))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.vertical_centered(|ui| {
-                                ui.label(RichText::new("⚡ SparkMPV").size(24.0).color(ACCENT_CYAN).strong());
-                                ui.label(RichText::new("v0.1.0 • Décembre 2026 • abrasion66").size(11.5).color(TEXT_MUTED));
+                                ui.label(RichText::new("⚡ SparkMPV").size(24.0).color(accent_cyan()).strong());
+                                ui.label(RichText::new("v0.1.0 • Décembre 2026 • abrasion66").size(11.5).color(text_muted()));
                             });
                         });
                     ui.add_space(10.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("Lecteur multimédia simple pour Linux").size(12.5).color(TEXT_MAIN));
-                        ui.label(RichText::new("Inspiré de SparkPlayer").size(12.0).color(ACCENT_ORANGE));
+                        ui.label(RichText::new("Lecteur multimédia simple pour Linux").size(12.5).color(text_main()));
+                        ui.label(RichText::new("Inspiré de SparkPlayer").size(12.0).color(accent_orange()));
                     });
                     ui.add_space(8.0);
                     ui.separator();
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Bibliothèques principales :").size(12.5).color(ACCENT_PURPLE).strong());
+                    ui.label(RichText::new("Bibliothèques principales :").size(12.5).color(accent_purple()).strong());
                     ui.add_space(4.0);
                     for lib in [
                         "Rust (Edition 2024)",
@@ -256,11 +260,11 @@ painter.line_segment([Pos2::new(x - cell_w * 0.4, mid_y), Pos2::new(x + cell_w *
                         "image 0.25",
                         "PipeWire / PulseAudio",
                     ] {
-                        ui.label(RichText::new(format!("• {}", lib)).size(12.0).color(ACCENT_CYAN).monospace());
+                        ui.label(RichText::new(format!("• {}", lib)).size(12.0).color(accent_cyan()).monospace());
                     }
                     ui.add_space(14.0);
                     ui.vertical_centered(|ui| {
-                        if ui.button(RichText::new("  Fermer  ").size(12.5).color(ACCENT_CYAN).strong()).clicked() {
+                        if ui.button(RichText::new("  Fermer  ").size(12.5).color(accent_cyan()).strong()).clicked() {
                             ui.close();
                         }
                     });
