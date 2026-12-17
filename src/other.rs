@@ -38,6 +38,7 @@ pub struct OtherPane {
     last_path: String,
     file_format: String,
     video_codec: String,
+    video_details: String,
     audio_codec: String,
     audio_channels: String,
     vu_meter: VuMeter,
@@ -56,6 +57,7 @@ impl OtherPane {
             last_path: String::new(),
             file_format: "-".into(),
             video_codec: "-".into(),
+            video_details: String::new(),
             audio_codec: "-".into(),
             audio_channels: String::new(),
             vu_meter: VuMeter::new(),
@@ -78,8 +80,12 @@ impl OtherPane {
         let first = raw.split(',').next().unwrap_or(raw).trim().to_lowercase();
         match first.as_str() {
             "matroska" => "MKV".into(),
-            "mov" | "mp4" | "m4a" | "3gp" | "3g2" | "mj2" => "MP4".into(),
-            "mpeg" | "mpegts" | "svcd" | "vob" => "MPEG".into(),
+            "mov" => "MOV".into(),
+            "mp4" | "m4v" | "mj2" => "MP4".into(),
+            "m4a" => "M4A".into(),
+            "3gp" | "3g2" => "3GP".into(),
+            "mpegts" => "TS".into(),
+            "mpeg" | "svcd" | "vob" => "MPEG".into(),
             "avi" => "AVI".into(),
             "webm" => "WEBM".into(),
             "flv" => "FLV".into(),
@@ -108,6 +114,16 @@ impl OtherPane {
             "VP9".into()
         } else if c.contains("vp8") {
             "VP8".into()
+        } else if c.contains("prores") {
+            "ProRes".into()
+        } else if c.contains("dnxhd") {
+            "DNxHD".into()
+        } else if c.contains("vc1") || c.contains("wmv") {
+            "VC-1".into()
+        } else if c.contains("alac") {
+            "ALAC".into()
+        } else if c.contains("wma") {
+            "WMA".into()
         } else if c.contains("mpeg2") {
             "MPEG-2".into()
         } else if c.contains("mpeg4") {
@@ -177,6 +193,7 @@ impl OtherPane {
             self.current_chapter = -1;
             self.file_format = "-".into();
             self.video_codec = "-".into();
+            self.video_details.clear();
             self.audio_codec = "-".into();
             self.audio_channels.clear();
         }
@@ -186,7 +203,9 @@ impl OtherPane {
         }
 
         if self.file_format == "-" {
-            if let Ok(fmt) = mpv.get_property::<String>("file-format") {
+            if let Some(det) = crate::detect::detect_media_format(std::path::Path::new(&key)) {
+                self.file_format = det.to_string();
+            } else if let Ok(fmt) = mpv.get_property::<String>("file-format") {
                 let parsed = Self::format_container(&fmt);
                 if parsed != "-" {
                     self.file_format = parsed;
@@ -224,6 +243,18 @@ impl OtherPane {
             }
         }
 
+        if self.video_details.is_empty() && self.video_codec != "-" {
+            let w: i64 = mpv.get_property("width").unwrap_or(0);
+            let h: i64 = mpv.get_property("height").unwrap_or(0);
+            let fps: f64 = mpv.get_property("container-fps").unwrap_or(0.0);
+            let res = match h {
+                2160 => "4K".into(), 1440 => "1440p".into(), 1080 => "1080p".into(), 720 => "720p".into(),
+                _ if w > 0 && h > 0 => format!("{}x{}", w, h),
+                _ => String::new(),
+            };
+            if !res.is_empty() && fps > 1.0 { self.video_details = format!("{} • {:.0}fps", res, fps.round()); }
+            else if !res.is_empty() { self.video_details = res; }
+        }
         let ch_layout: String = mpv
             .get_property("audio-params/channels")
             .unwrap_or_default();
@@ -504,12 +535,8 @@ impl OtherPane {
                                 &self.file_format,
                                 accent_orange(),
                             );
-                            Self::draw_meta_badge(
-                                ui,
-                                &lang.t("Video"),
-                                &self.video_codec,
-                                accent_purple(),
-                            );
+                            let v_disp = if self.video_details.is_empty() { self.video_codec.clone() } else { format!("{} • {}", self.video_codec, self.video_details) };
+                            Self::draw_meta_badge(ui, &lang.t("Video"), &v_disp, accent_purple());
                             let audio_display = if self.audio_channels.is_empty() {
                                 self.audio_codec.clone()
                             } else {
