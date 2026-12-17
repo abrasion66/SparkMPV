@@ -1,0 +1,341 @@
+use crate::config::SavedTimestamp;
+use crate::{
+    ACCENT_CYAN, ACCENT_GREEN, ACCENT_PURPLE, ACCENT_RED, BG_CARD, BG_DARK, TEXT_MAIN, TEXT_MUTED,
+};
+use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Key, Pos2, Rect, RichText, Stroke, Vec2};
+use libmpv2::Mpv;
+
+pub enum ControlAction {
+    TogglePause,
+    Stop,
+    Prev,
+    Next,
+}
+
+#[derive(Clone, Copy)]
+pub enum TransportIcon {
+    Prev,
+    Play,
+    Pause,
+    Stop,
+    Next,
+    Fullscreen,
+}
+
+pub struct ControlsPane {
+    pub volume: f64,
+}
+
+impl ControlsPane {
+    pub fn new() -> Self {
+        Self { volume: 80.0 }
+    }
+
+    pub fn format_time(seconds: f64) -> String {
+        let total = seconds.max(0.0) as u64;
+        let h = total / 3600;
+        let m = (total % 3600) / 60;
+        let s = total % 60;
+        if h > 0 {
+            format!("{:02}:{:02}:{:02}", h, m, s)
+        } else {
+            format!("{:02}:{:02}", m, s)
+        }
+    }
+
+    pub fn handle_keyboard(&mut self, i: &egui::InputState, mpv: &Mpv) {
+        if i.key_pressed(Key::ArrowLeft) {
+            let _ = mpv.command("seek", &["-5", "relative"]);
+        }
+        if i.key_pressed(Key::ArrowRight) {
+            let _ = mpv.command("seek", &["5", "relative"]);
+        }
+    }
+
+    pub fn draw_transport_button(
+        ui: &mut egui::Ui,
+        size: Vec2,
+        icon: TransportIcon,
+        bg_color: Color32,
+        fg_color: Color32,
+    ) -> bool {
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        let hovered = resp.hovered();
+        if hovered {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+
+        let fill = if hovered {
+            bg_color.linear_multiply(1.22)
+        } else {
+            bg_color
+        };
+
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(4), fill);
+
+        let c = rect.center();
+        let r = (size.y * 0.25).min(6.0);
+
+        match icon {
+            TransportIcon::Prev => {
+                let bar = Rect::from_center_size(Pos2::new(c.x - r * 0.75, c.y), Vec2::new(2.0, r * 1.9));
+                painter.rect_filled(bar, CornerRadius::ZERO, fg_color);
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(c.x - r * 0.45, c.y),
+                        Pos2::new(c.x + r * 0.85, c.y - r * 0.95),
+                        Pos2::new(c.x + r * 0.85, c.y + r * 0.95),
+                    ],
+                    fg_color,
+                    Stroke::NONE,
+                ));
+            }
+            TransportIcon::Play => {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(c.x - r * 0.65, c.y - r * 0.95),
+                        Pos2::new(c.x + r * 0.95, c.y),
+                        Pos2::new(c.x - r * 0.65, c.y + r * 0.95),
+                    ],
+                    fg_color,
+                    Stroke::NONE,
+                ));
+            }
+            TransportIcon::Pause => {
+                let w = 2.6;
+                let h = r * 1.85;
+                let b1 = Rect::from_center_size(Pos2::new(c.x - r * 0.45, c.y), Vec2::new(w, h));
+                let b2 = Rect::from_center_size(Pos2::new(c.x + r * 0.45, c.y), Vec2::new(w, h));
+                painter.rect_filled(b1, CornerRadius::same(1), fg_color);
+                painter.rect_filled(b2, CornerRadius::same(1), fg_color);
+            }
+            TransportIcon::Stop => {
+                let sq = Rect::from_center_size(c, Vec2::splat(r * 1.65));
+                painter.rect_filled(sq, CornerRadius::same(1), fg_color);
+            }
+            TransportIcon::Next => {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(c.x - r * 0.85, c.y - r * 0.95),
+                        Pos2::new(c.x + r * 0.45, c.y),
+                        Pos2::new(c.x - r * 0.85, c.y + r * 0.95),
+                    ],
+                    fg_color,
+                    Stroke::NONE,
+                ));
+                let bar = Rect::from_center_size(Pos2::new(c.x + r * 0.75, c.y), Vec2::new(2.0, r * 1.9));
+                painter.rect_filled(bar, CornerRadius::ZERO, fg_color);
+            }
+            TransportIcon::Fullscreen => {
+                let s = Stroke::new(1.6, fg_color);
+                let arm = r * 0.65;
+                let x0 = c.x - r;
+                let x1 = c.x + r;
+                let y0 = c.y - r * 0.8;
+                let y1 = c.y + r * 0.8;
+                painter.line_segment([Pos2::new(x0, y0 + arm), Pos2::new(x0, y0)], s);
+                painter.line_segment([Pos2::new(x0, y0), Pos2::new(x0 + arm, y0)], s);
+                painter.line_segment([Pos2::new(x1 - arm, y0), Pos2::new(x1, y0)], s);
+                painter.line_segment([Pos2::new(x1, y0), Pos2::new(x1, y0 + arm)], s);
+                painter.line_segment([Pos2::new(x0, y1 - arm), Pos2::new(x0, y1)], s);
+                painter.line_segment([Pos2::new(x0, y1), Pos2::new(x0 + arm, y1)], s);
+                painter.line_segment([Pos2::new(x1 - arm, y1), Pos2::new(x1, y1)], s);
+                painter.line_segment([Pos2::new(x1, y1), Pos2::new(x1, y1 - arm)], s);
+            }
+        }
+
+        resp.clicked()
+    }
+
+    /// Barre de progression visuelle avec jauge remplie et curseur positionné
+    pub fn draw_progress_bar(
+        ui: &mut egui::Ui,
+        width: f32,
+        pos: f64,
+        dur: f64,
+        is_playing: bool,
+    ) -> Option<f64> {
+        let height = 18.0;
+        let sense = if is_playing && dur > 0.0 {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(width.max(40.0), height), sense);
+
+        if is_playing && dur > 0.0 && resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+
+        let ratio = if dur > 0.0 {
+            (pos / dur).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+
+        let track_h = 6.0;
+        let track_rect = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), track_h));
+        let painter = ui.painter();
+
+        // Rail de fond
+        painter.rect_filled(track_rect, CornerRadius::same(3), BG_DARK);
+        painter.rect_stroke(
+            track_rect,
+            CornerRadius::same(3),
+            Stroke::new(1.0, Color32::from_rgb(56, 61, 84)),
+            egui::StrokeKind::Inside,
+        );
+
+        // Jauge remplie (effet de progression coloré)
+        let fill_w = track_rect.width() * ratio;
+        if fill_w > 0.5 {
+            let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, track_h));
+            let fill_col = if is_playing { ACCENT_PURPLE } else { ACCENT_CYAN };
+            painter.rect_filled(fill_rect, CornerRadius::same(3), fill_col);
+        }
+
+        // Curseur de positionnement exact
+        let knob_x = track_rect.left() + fill_w;
+        let knob_center = Pos2::new(knob_x, rect.center().y);
+        let knob_radius = if resp.hovered() || resp.dragged() { 6.5 } else { 5.2 };
+        let knob_col = if is_playing { ACCENT_CYAN } else { ACCENT_PURPLE };
+        painter.circle_filled(knob_center, knob_radius, knob_col);
+        painter.circle_stroke(knob_center, knob_radius, Stroke::new(1.5, BG_DARK));
+
+        // Interaction de recherche (seek)
+        if is_playing && dur > 0.0 && (resp.clicked() || resp.dragged()) {
+            if let Some(pointer_pos) = resp.interact_pointer_pos() {
+                let t = ((pointer_pos.x - track_rect.left()) / track_rect.width()).clamp(0.0, 1.0) as f64;
+                return Some(t * dur);
+            }
+        }
+
+        None
+    }
+
+    /// Une seule ligne compacte de boutons de lecture standards + barre de progression + volume
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        mpv: &Mpv,
+        is_playing: bool,
+        is_paused: bool,
+        preview_ts: Option<SavedTimestamp>,
+    ) -> Option<ControlAction> {
+        let mut action = None;
+        let btn_bg = Color32::from_rgb(48, 53, 74);
+
+        egui::Frame::new()
+            .fill(BG_CARD)
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(4.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if Self::draw_transport_button(
+                        ui,
+                        Vec2::new(26.0, 22.0),
+                        TransportIcon::Prev,
+                        btn_bg,
+                        TEXT_MAIN,
+                    ) {
+                        action = Some(ControlAction::Prev);
+                    }
+
+                    let (play_icon, play_bg) = if is_playing && !is_paused {
+                        (TransportIcon::Pause, ACCENT_PURPLE)
+                    } else {
+                        (TransportIcon::Play, ACCENT_GREEN)
+                    };
+                    if Self::draw_transport_button(
+                        ui,
+                        Vec2::new(34.0, 22.0),
+                        play_icon,
+                        play_bg,
+                        BG_DARK,
+                    ) {
+                        action = Some(ControlAction::TogglePause);
+                    }
+
+                    if Self::draw_transport_button(
+                        ui,
+                        Vec2::new(26.0, 22.0),
+                        TransportIcon::Stop,
+                        btn_bg,
+                        ACCENT_RED,
+                    ) {
+                        action = Some(ControlAction::Stop);
+                    }
+
+                    if Self::draw_transport_button(
+                        ui,
+                        Vec2::new(26.0, 22.0),
+                        TransportIcon::Next,
+                        btn_bg,
+                        TEXT_MAIN,
+                    ) {
+                        action = Some(ControlAction::Next);
+                    }
+
+                    // Position et durée : actives en lecture, ou mémorisées depuis timestamps.sav
+                    let (pos, dur) = if is_playing {
+                        let p: f64 = mpv.get_property("time-pos").unwrap_or(0.0);
+                        let d: f64 = mpv.get_property("duration").unwrap_or(0.0);
+                        if p == 0.0 && d == 0.0 {
+                            if let Some(ts) = preview_ts {
+                                (ts.pos, ts.duration)
+                            } else {
+                                (0.0, 0.0)
+                            }
+                        } else {
+                            (p, d)
+                        }
+                    } else if let Some(ts) = preview_ts {
+                        (ts.pos, ts.duration)
+                    } else {
+                        (0.0, 0.0)
+                    };
+
+                    ui.label(
+                        RichText::new(Self::format_time(pos))
+                            .size(10.0)
+                            .color(ACCENT_CYAN)
+                            .monospace(),
+                    );
+
+                    let bar_w = (ui.available_width() - 135.0).max(40.0);
+                    if let Some(new_pos) = Self::draw_progress_bar(ui, bar_w, pos, dur, is_playing) {
+                        let _ = mpv.set_property("time-pos", new_pos);
+                    }
+
+                    ui.label(
+                        RichText::new(Self::format_time(dur))
+                            .size(10.0)
+                            .color(TEXT_MUTED)
+                            .monospace(),
+                    );
+
+                    // Volume compact à droite
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.style_mut().spacing.slider_width = 48.0;
+                        if ui
+                            .add(egui::Slider::new(&mut self.volume, 0.0..=100.0).show_value(false))
+                            .changed()
+                        {
+                            let _ = mpv.set_property("volume", self.volume);
+                        }
+                        let vol_lbl = if self.volume == 0.0 { "MUTE" } else { "VOL" };
+                        ui.label(
+                            RichText::new(vol_lbl)
+                                .size(9.5)
+                                .strong()
+                                .color(ACCENT_CYAN)
+                                .monospace(),
+                        );
+                    });
+                });
+            });
+
+        action
+    }
+}

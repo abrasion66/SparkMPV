@@ -1,0 +1,10 @@
+[package]
+name = "spark-egui-player"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.38", features = ["glow", "default_fonts"] }
+libmpv2 = { version = "7.0", features = ["render"] }
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

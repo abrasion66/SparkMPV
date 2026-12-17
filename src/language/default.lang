@@ -1,0 +1,34 @@
+# Spark-MPV Default Language File (English)
+# Format: Original Key (x) = Translated Text (y)
+# If (y) is omitted after '=', the original shortcut (x) is preserved.
+
+File (f) = File (f)
+Quit (q) = Quit (q)
+UI Config (u) = UI Config (u)
+Language (l) = Language (l)
+Theme (t) = Theme (t)
+Layout (y) = Layout (y)
+Font Size (s) = Font Size (s)
+Video (v) = Video (v)
+Audio (a) = Audio (a)
+Help (h) = Help (h)
+Playlist (p) = Playlist (p)
+Directory (d) = Directory (d)
+Video Player (v) = Video Player (v)
+Media & Subtitles (s) = Media & Subtitles (s)
+Clear (c) = Clear (c)
+Add Folder (a) = Add Folder (a)
+Parent Directory = Parent Directory
+Empty Folder = Empty Folder
+No video playing = No video playing
+Playing = Playing
+Paused = Paused
+Stopped = Stopped
+Subtitles = Subtitles
+Disabled = Disabled
+Track = Track
+Unknown = Unknown
+Format = Format
+Exit Fullscreen (f) = Exit Fullscreen (f)
+Files = Files
+Drop here = Drop here

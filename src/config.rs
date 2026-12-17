@@ -1,0 +1,173 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SavedTimestamp {
+    pub pos: f64,
+    pub duration: f64,
+}
+
+pub struct AppConfig {
+    pub language: String,
+    pub last_dir: PathBuf,
+    pub timestamps: HashMap<String, SavedTimestamp>,
+}
+
+impl AppConfig {
+    fn config_path() -> PathBuf {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join(".spark_mpv.conf");
+        }
+        PathBuf::from("spark_mpv.conf")
+    }
+
+    fn timestamps_path() -> PathBuf {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let candidate = dir.join("timestamps.sav");
+                if candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+        PathBuf::from("timestamps.sav")
+    }
+
+    pub fn load() -> Self {
+        let default_dir = std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("/"));
+
+        let mut cfg = Self {
+            language: "default".to_string(),
+            last_dir: default_dir,
+            timestamps: Self::load_timestamps(),
+        };
+
+        if let Ok(content) = fs::read_to_string(Self::config_path()) {
+            for line in content.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some((k, v)) = line.split_once('=') {
+                    let key = k.trim();
+                    let val = v.trim();
+                    match key {
+                        "language" if !val.is_empty() => {
+                            cfg.language = val.to_string();
+                        }
+                        "last_dir" if !val.is_empty() => {
+                            let p = PathBuf::from(val);
+                            if p.is_dir() {
+                                cfg.last_dir = p;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        cfg
+    }
+
+    pub fn save(&self) {
+        let content = format!(
+            "# Spark-MPV Configuration
+language = {}
+last_dir = {}
+",
+            self.language,
+            self.last_dir.to_string_lossy()
+        );
+        let _ = fs::write(Self::config_path(), content);
+    }
+
+    pub fn set_language(&mut self, lang: impl Into<String>) {
+        self.language = lang.into();
+        self.save();
+    }
+
+    pub fn set_last_dir(&mut self, dir: PathBuf) {
+        if dir.is_dir() {
+            self.last_dir = dir;
+            self.save();
+        }
+    }
+
+    fn load_timestamps() -> HashMap<String, SavedTimestamp> {
+        let mut map = HashMap::new();
+        if let Ok(content) = fs::read_to_string(Self::timestamps_path()) {
+            for line in content.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some((path_str, vals)) = line.rsplit_once('=') {
+                    let path_key = path_str.trim();
+                    let vals = vals.trim();
+                    let (pos_s, dur_s) = vals.split_once('|').unwrap_or((vals, "0"));
+                    if let (Ok(pos), Ok(duration)) =
+                        (pos_s.trim().parse::<f64>(), dur_s.trim().parse::<f64>())
+                    {
+                        if pos > 1.0 && !path_key.is_empty() {
+                            map.insert(path_key.to_string(), SavedTimestamp { pos, duration });
+                        }
+                    }
+                }
+            }
+        }
+        map
+    }
+
+    pub fn save_timestamps(&self) {
+        let mut lines = vec![String::from("# Spark-MPV Saved Playback Timestamps")];
+        let mut keys: Vec<&String> = self.timestamps.keys().collect();
+        keys.sort();
+        for k in keys {
+            if let Some(ts) = self.timestamps.get(k) {
+                lines.push(format!("{} = {:.2}|{:.2}", k, ts.pos, ts.duration));
+            }
+        }
+        let _ = fs::write(Self::timestamps_path(), lines.join("
+") + "
+");
+    }
+
+    pub fn get_timestamp(&self, path: &Path) -> Option<SavedTimestamp> {
+        let key = path.to_string_lossy();
+        self.timestamps.get(key.as_ref()).copied()
+    }
+
+    pub fn update_timestamp(&mut self, path: &Path, pos: f64, duration: f64) {
+        let key = path.to_string_lossy().to_string();
+        if key.is_empty() {
+            return;
+        }
+        if duration > 0.0 && pos >= (duration - 3.0).max(duration * 0.98) {
+            if self.timestamps.remove(&key).is_some() {
+                self.save_timestamps();
+            }
+            return;
+        }
+        if pos >= 2.0 {
+            let should_write = match self.timestamps.get(&key) {
+                Some(prev) => (prev.pos - pos).abs() >= 1.5 || (prev.duration - duration).abs() >= 1.0,
+                None => true,
+            };
+            if should_write {
+                self.timestamps.insert(key, SavedTimestamp { pos, duration });
+                self.save_timestamps();
+            }
+        }
+    }
+
+    pub fn clear_timestamp(&mut self, path: &Path) {
+        let key = path.to_string_lossy();
+        if self.timestamps.remove(key.as_ref()).is_some() {
+            self.save_timestamps();
+        }
+    }
+}
