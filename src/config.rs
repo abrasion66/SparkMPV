@@ -26,13 +26,13 @@ impl AppConfig {
     fn timestamps_path() -> PathBuf {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
-                let candidate = dir.join("timestamps.sav");
+                let candidate = dir.join(&get_timestamps_path());
                 if candidate.exists() {
                     return candidate;
                 }
             }
         }
-        PathBuf::from("timestamps.sav")
+        PathBuf::from(&get_timestamps_path())
     }
 
     pub fn load() -> Self {
@@ -176,3 +176,21 @@ last_dir = {}
 }
 
 impl AppConfig { pub fn set_theme(&mut self, t: impl Into<String>) { self.theme = t.into(); self.save(); } }
+
+
+fn get_timestamps_path() -> std::path::PathBuf {
+    let base = std::env::var("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            let mut h = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()));
+            h.push(".local/share");
+            h
+        });
+    let dir = base.join("sparkmpv");
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join("timestamps.sav");
+    if !file.exists() {
+        let _ = std::fs::OpenOptions::new().create(true).write(true).open(&file);
+    }
+    file
+}
