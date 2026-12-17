@@ -2,3 +2,4 @@ target/
 **/*.rs.bk
 *.orig
 .DS_Store
+timestamps.sav
