@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/sparkmpv.svg" alt="SparkMPV Logo" width="128" height="128" />
+</p>
+
 # ⚡ SparkMPV
 
 A fast, lightweight, and modern media player for Linux built in **Rust** with **egui / eframe** and **libmpv2** (GPU hardware acceleration).
