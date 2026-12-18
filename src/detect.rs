@@ -52,7 +52,7 @@ pub fn detect_media_format(path: &Path) -> Option<&'static str> {
     }
 
     // 5. MPEG Transport Stream (octet de synchro 0x47)
-    if h[0] == 0x47 && n >= 16 {
+    if n >= 377 && h[0] == 0x47 && h[188] == 0x47 && h[376] == 0x47 {
         return Some("TS");
     }
 
@@ -80,10 +80,46 @@ pub fn detect_media_format(path: &Path) -> Option<&'static str> {
     if h.starts_with(b"ID3") || (h[0] == 0xFF && (h[1] == 0xFB || h[1] == 0xF3 || h[1] == 0xF2)) {
         return Some("MP3");
     }
-    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
+    // 11. Tracker module formats with explicit magic bytes (XM, IT, S3M, ProTracker/FastTracker MOD)
+if h.starts_with(b"Extended Module:") {
+    return Some("XM");
+}
+if h.starts_with(b"IMPM") {
+    return Some("IT");
+}
+if n >= 48 && &h[44..48] == b"SCRM" {
+    return Some("S3M");
+}
+if n >= 1084 {
+    let mod_sig = &h[1080..1084];
+    if matches!(
+        mod_sig,
+        b"M.K." | b"M!K!" | b"FLT4" | b"FLT8" | b"4CHN" | b"6CHN" | b"8CHN" | b"16CH" | b"32CH" | b"CD81" | b"OCTA"
+    ) {
+        return Some("MOD");
+    }
+}
+
+// 12. Extension fallback for legacy Amiga 15-sample .mod files (no offset-1080 signature) and library saves
+if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+    if ext.eq_ignore_ascii_case("mod") {
+        return Some("MOD");
+    }
+    if ext.eq_ignore_ascii_case("xm") {
+        return Some("XM");
+    }
+    if ext.eq_ignore_ascii_case("it") {
+        return Some("IT");
+    }
+    if ext.eq_ignore_ascii_case("s3m") {
+        return Some("S3M");
+    }
+    if ext.eq_ignore_ascii_case("sav") {
         return Some("LIB");
     }
-    None
+}
+
+None
 }
 /// Retourne le point de montage virtuel de la bibliothèque (backed by library.sav)
 pub fn virtual_library_mount() -> (String, std::path::PathBuf) {

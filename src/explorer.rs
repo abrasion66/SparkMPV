@@ -90,10 +90,12 @@ pub struct ExplorerPane {
     last_selected_per_dir: HashMap<PathBuf, PathBuf>,
     pub filter_audio: bool,
     pub filter_video: bool,
+    scan_gen: u64,
+    scan_rx: Option<std::sync::mpsc::Receiver<(u64, PathBuf, Option<String>)>>,
 }
 
 fn is_format_allowed(fmt: &str, filter_audio: bool, filter_video: bool) -> bool {
-    let is_audio = matches!(fmt, "MP3" | "FLAC" | "OGG" | "WAV" | "M4A");
+    let is_audio = matches!(fmt, "MP3" | "FLAC" | "OGG" | "WAV" | "M4A" | "MOD" | "XM" | "IT" | "S3M");
     let is_video = matches!(fmt, "MKV" | "MP4" | "WEBM" | "MOV" | "AVI" | "MPEG" | "TS" | "FLV" | "WMV" | "3GP");
     !(is_audio && !filter_audio) && !(is_video && !filter_video)
 }
@@ -103,7 +105,7 @@ fn has_matching_ext_hint(path: &std::path::Path, filter_audio: bool, filter_vide
         None => true,
         Some(ext) => {
             let e = ext.to_ascii_lowercase();
-            let is_aud = matches!(e.as_str(), "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac" | "wma");
+            let is_aud = matches!(e.as_str(), "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac" | "wma" | "mod" | "xm" | "it" | "s3m");
             let is_vid = matches!(e.as_str(), "mkv" | "mp4" | "m4v" | "webm" | "mov" | "avi" | "mpg" | "mpeg" | "ts" | "m2ts" | "mts" | "flv" | "wmv" | "3gp");
             (is_aud && filter_audio) || (is_vid && filter_video)
         }
@@ -167,6 +169,8 @@ impl ExplorerPane {
             last_selected_per_dir: HashMap::new(),
             filter_audio,
             filter_video,
+            scan_gen: 0,
+            scan_rx: None,
         };
         pane.refresh();
         pane
@@ -242,45 +246,61 @@ impl ExplorerPane {
 
 
         if let Ok(read_dir) = fs::read_dir(&self.current_dir) {
-            let mut dirs = Vec::new();
-            let mut files = Vec::new();
+        self.scan_gen = self.scan_gen.wrapping_add(1);
+        let cur_gen = self.scan_gen;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.scan_rx = Some(rx);
 
-            for entry in read_dir.flatten() {
-                let path = entry.path();
-                let raw_name = entry.file_name().to_string_lossy().to_string();
-                if raw_name.starts_with('.') {
-                    continue;
-                }
-                if path.is_dir() {
-                    dirs.push(DirEntryItem {
-                        name: raw_name,
-                        path,
-                        is_dir: true,
-                        format_tag: None,
-                    });
-                } else if let Some(fmt) = detect_media_format(&path) {
-                    let stem = path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(&raw_name)
-                        .to_string();
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        let mut to_scan = Vec::new();
 
-                    files.push(DirEntryItem {
-                        name: stem,
-                        path,
-                        is_dir: false,
-                        format_tag: Some(fmt.to_string()),
-                    });
-                }
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            let raw_name = entry.file_name().to_string_lossy().to_string();
+            if raw_name.starts_with('.') {
+                continue;
             }
-
-            dirs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-            files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-
-            self.entries.extend(dirs);
-            self.entries.extend(files);
+            if path.is_dir() {
+                dirs.push(DirEntryItem {
+                    name: raw_name,
+                    path,
+                    is_dir: true,
+                    format_tag: None,
+                });
+            } else {
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&raw_name)
+                    .to_string();
+                to_scan.push(path.clone());
+                files.push(DirEntryItem {
+                    name: stem,
+                    path,
+                    is_dir: false,
+                    format_tag: None,
+                });
+            }
         }
+
+        dirs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        self.entries.extend(dirs);
+        self.entries.extend(files);
+
+        if !to_scan.is_empty() {
+            std::thread::spawn(move || {
+                for path in to_scan {
+                    let tag = detect_media_format(&path).map(|s| s.to_string());
+                    if tx.send((cur_gen, path, tag)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    }
 
         if !self.entries.is_empty() {
             self.selected_indices.insert(0);
@@ -346,7 +366,7 @@ impl ExplorerPane {
                         format!("[DIR] {}", e.name)
                     }
                 } else {
-                    let fmt = e.format_tag.as_deref().unwrap_or("MED");
+                    let fmt = e.format_tag.as_deref().unwrap_or("...");
                     format!("[{}] {}", fmt, e.name)
                 }
             })
@@ -520,6 +540,23 @@ impl ExplorerPane {
         }
         let added_files = None;
         let mut play_direct = None;
+    let mut still_scanning = false;
+    if let Some(ref rx) = self.scan_rx {
+        while let Ok((g, target, detected)) = rx.try_recv() {
+            if g != self.scan_gen { continue; }
+            if let Some(idx) = self.entries.iter().position(|e| !e.is_dir && e.path == target) {
+                if let Some(tag) = detected {
+                    self.entries[idx].format_tag = Some(tag);
+                } else {
+                    self.entries.remove(idx);
+                    self.selected_indices.clear();
+                    self.cursor_idx = self.cursor_idx.min(self.entries.len().saturating_sub(1));
+                }
+            }
+        }
+        still_scanning = self.entries.iter().any(|e| !e.is_dir && e.format_tag.is_none());
+    }
+    if still_scanning { ui.ctx().request_repaint(); }
         
 
         if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
