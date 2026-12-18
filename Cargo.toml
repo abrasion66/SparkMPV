@@ -1,10 +1,30 @@
 [package]
 name = "spark-egui-player"
-version = "0.1.0-alpha.1"
+version = "0.2.0-alpha"
 edition = "2024"
+authors = ["abrasion66"]
+description = "Fast, lightweight, keyboard-driven media player for Linux built with Rust, egui, and libmpv"
+repository = "https://github.com"
+homepage = "https://github.com"
+readme = "README.md"
+keywords = ["mpv", "media-player", "video", "egui", "linux"]
+categories = ["multimedia::video", "multimedia::audio"]
+
+[[bin]]
+name = "sparkmpv"
+path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "0.38", features = ["glow", "default_fonts"] }
 libmpv2 = { version = "7.0", features = ["render"] }
 rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
