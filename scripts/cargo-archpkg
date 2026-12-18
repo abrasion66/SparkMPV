@@ -1,5 +1,6 @@
 #!/bin/sh
 shift
+export BUILDDIR="/tmp/sparkmpv-makepkg"
 if [ "$1" = "v3" ]; then
     shift
     SPARK_V3=1 exec makepkg -sf "$@"
