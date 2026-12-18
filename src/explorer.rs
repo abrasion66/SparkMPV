@@ -12,7 +12,7 @@ use std::fs;
 use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
-fn detect_mounted_volumes() -> Vec<(String, PathBuf)> {
+pub fn detect_mounted_volumes() -> Vec<(String, PathBuf)> {
     let mut volumes = Vec::new();
     let local_fs = [
         "ext2", "ext3", "ext4", "btrfs", "xfs", "zfs", "ntfs", "ntfs3", "fuseblk", "vfat", "exfat",
@@ -124,7 +124,9 @@ impl ExplorerPane {
         self.anchor_idx = None;
         self.scroll_to_cursor = false;
 
-        if let Some(parent) = self.current_dir.parent() {
+        if !crate::detect::is_library_mount(&self.current_dir)
+            && let Some(parent) = self.current_dir.parent()
+        {
             self.entries.push(DirEntryItem {
                 name: "..".to_string(),
                 path: parent.to_path_buf(),
@@ -226,7 +228,19 @@ impl ExplorerPane {
         }
     }
 
-    pub fn navigate_to(&mut self, dir: PathBuf, config: &mut AppConfig) {
+    pub fn navigate_to(&mut self, mut dir: PathBuf, config: &mut AppConfig) {
+        let (_, lib_mount) = crate::detect::virtual_library_mount();
+        let lib_roots = crate::library::load_library();
+        let was_in_lib_scope = self.current_dir == lib_mount
+            || lib_roots.iter().any(|r| self.current_dir.starts_with(r));
+        if was_in_lib_scope
+            && dir != lib_mount
+            && !lib_roots.iter().any(|r| dir.starts_with(r))
+            && self.current_dir.parent() == Some(dir.as_path())
+        {
+            dir = lib_mount;
+        }
+
         if dir.is_dir() {
             if let Some(cur_entry) = self.entries.get(self.cursor_idx) {
                 self.last_selected_per_dir
@@ -404,7 +418,7 @@ impl ExplorerPane {
         }
 
         if !self.search.active {
-            if i.key_pressed(Key::ArrowLeft) {
+            if i.key_pressed(Key::ArrowLeft) && !crate::detect::is_library_mount(&self.current_dir) {
                 if let Some(parent) = self.current_dir.parent() {
                     self.navigate_to(parent.to_path_buf(), config);
                 }
@@ -446,6 +460,7 @@ impl ExplorerPane {
         }
         let added_files = None;
         let mut play_direct = None;
+        let mut toggle_search = false;
 
         if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
             self.dragged_files.clear();
@@ -468,6 +483,35 @@ impl ExplorerPane {
                 ui.set_min_size(ui.available_size());
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+
+            let mut job = egui::text::LayoutJob::default();
+            let fg_s = if self.search.active { bg_card() } else { accent_cyan() };
+            let fg_r = if self.search.active { bg_card() } else { text_main() };
+            job.append("S", 0.0, egui::TextFormat {
+                font_id: egui::FontId::proportional(11.5),
+                color: fg_s,
+                ..Default::default()
+            });
+            job.append("earch", 0.0, egui::TextFormat {
+                font_id: egui::FontId::monospace(11.0),
+                color: fg_r,
+                ..Default::default()
+            });
+            if ui.add(
+                egui::Button::new(job)
+                    .fill(if self.search.active { accent_cyan() } else { bg_card() }),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .clicked()
+            {
+                if self.search.active {
+                    self.search.close();
+                    self.refresh();
+                } else {
+                    self.search.open(&self.current_dir);
+                }
+            }
+
 
                     let volumes = {
                         #[cfg(target_os = "linux")]
@@ -725,17 +769,24 @@ impl ExplorerPane {
                             let text_rect = rect.shrink2(Vec2::new(8.0, 2.0));
                             ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
                                 ui.horizontal_centered(|ui| {
-                                    ui.label(
-                                        RichText::new(&badge)
-                                            .size(11.5)
-                                            .color(if is_selected {
-                                                accent_cyan()
-                                            } else {
-                                                badge_color
-                                            })
-                                            .monospace()
-                                            .strong(),
-                                    );
+                                    ui.allocate_ui_with_layout(
+                            Vec2::new(48.0, 16.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+
+                            |ui| {
+                                ui.label(
+                                    RichText::new(&badge)
+                                        .size(11.5)
+                                        .color(if is_selected {
+                                            accent_cyan()
+                                        } else {
+                                            badge_color
+                                        })
+                                        .monospace()
+                                        .strong(),
+                                );
+                            },
+                        );
                                     ui.add_space(4.0);
                                     if self.renaming_path.as_ref() == Some(&entry_path) {
                                         let te = ui.add(
@@ -765,22 +816,6 @@ impl ExplorerPane {
                                                 ),
                                             )
                                             .truncate(),
-                                        );
-                                    }
-                                    if entry_name == ".." && !self.search.active {
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "S - {}",
-                                                        lang.entry("Search").label
-                                                    ))
-                                                    .size(11.0)
-                                                    .color(text_muted())
-                                                    .monospace(),
-                                                );
-                                            },
                                         );
                                     }
                                 });
