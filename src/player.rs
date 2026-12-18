@@ -26,6 +26,8 @@ pub struct PlayerPane {
     render_ctx: Option<Arc<Mutex<OwnedRenderContext>>>,
     mire_tex: Option<TextureHandle>,
     tracker_data: Option<ModTrackerData>,
+    cd_cover: Arc<Mutex<(String, Option<egui::ColorImage>)>>,
+    cd_tex: Option<(String, TextureHandle)>,
 }
 
 impl PlayerPane {
@@ -74,6 +76,8 @@ impl PlayerPane {
             render_ctx,
             mire_tex: None,
             tracker_data: None,
+            cd_cover: Arc::new(Mutex::new((String::new(), None))),
+            cd_tex: None,
         }
     }
 
@@ -228,13 +232,37 @@ impl PlayerPane {
 
 
 
+    fn current_tunnel_speed(&self, t: f32) -> f32 {
+        let Some(ref data) = self.tracker_data else { return 3.8; };
+        if data.timeline.len() < 2 { return 3.8; }
+        let total_dur = data.timeline.last().map(|r| r.0 + 0.12).unwrap_or(1.0).max(0.1);
+        let wrapped = t % total_dur;
+        let idx = match data.timeline.binary_search_by(|r| {
+            r.0.partial_cmp(&wrapped).unwrap_or(std::cmp::Ordering::Equal)
+        }) {
+            Ok(i) => i,
+            Err(i) => i.saturating_sub(1),
+        };
+        let dt_row = if idx + 1 < data.timeline.len() {
+            (data.timeline[idx + 1].0 - data.timeline[idx].0).max(0.02)
+        } else if idx > 0 {
+            (data.timeline[idx].0 - data.timeline[idx - 1].0).max(0.02)
+        } else {
+            0.12
+        };
+        // Standard 125 BPM / Speed 6 gives dt_row = 0.12s -> speed 3.8
+        let tempo_ratio = (0.12 / dt_row).clamp(0.45, 2.8);
+        3.8 * tempo_ratio
+    }
+
     pub fn paint_dot_tunnel(&self, painter: &egui::Painter, rect: Rect, t: f32) {
         painter.rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
         let cyan = crate::accent_cyan();
         let purple = crate::accent_purple();
         let (rings, dots_per_ring) = (32usize, 96usize);
         let tunnel_r = rect.width().max(rect.height()) * (0.43 + 0.04 * (t * 2.2).sin());
-        let scroll = (t * 3.8).fract();
+        let speed_mul = self.current_tunnel_speed(t);
+        let scroll = (t * speed_mul).fract();
         for r_i in 0..rings {
             let depth_norm = ((r_i as f32) + (1.0 - scroll)) / (rings as f32);
             let z = 0.55 + depth_norm.powf(1.55) * 21.0;
@@ -263,7 +291,7 @@ impl PlayerPane {
                     for step in (1..=6_u32).rev() {
                         let frac = (step as f32) / 6.0;
                         let dt = frac * 0.10;
-                        let p_scroll = ((t - dt).max(0.0) * 3.8).fract();
+                        let p_scroll = ((t - dt).max(0.0) * speed_mul).fract();
                         let p_dn = ((r_i as f32) + (1.0 - p_scroll)) / (rings as f32);
                         if (p_dn - depth_norm).abs() > 0.25 { continue; }
                         let pz = 0.55 + p_dn.powf(1.55) * 21.0;
@@ -603,6 +631,109 @@ impl PlayerPane {
         );
     }
 
+    fn is_audio_playing(&self) -> bool {
+        let idle = self.mpv.get_property::<bool>("idle-active").unwrap_or(false)
+            || self.mpv.get_property::<bool>("eof-reached").unwrap_or(false);
+        if idle { return false; }
+        self.mpv
+            .get_property::<String>("path")
+            .ok()
+            .and_then(|p| std::path::Path::new(&p).extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()))
+            .is_some_and(|ext| matches!(ext.as_str(), "mp3" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wav" | "wma" | "alac"))
+    }
+
+    pub fn paint_spinning_cd(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
+        painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(8, 10, 18));
+        let Ok(cur_path) = self.mpv.get_property::<String>("path") else { return; };
+        let need_spawn = self.cd_cover.lock().map(|g| g.0 != cur_path).unwrap_or(false);
+        if need_spawn {
+            if let Ok(mut g) = self.cd_cover.lock() {
+                g.0 = cur_path.clone();
+                g.1 = None;
+            }
+            self.cd_tex = None;
+            let slot = Arc::clone(&self.cd_cover);
+            let path_bg = cur_path.clone();
+            std::thread::spawn(move || {
+                let out = std::process::Command::new("ffmpeg")
+                    .args(["-y", "-i", &path_bg, "-an", "-vcodec", "png", "-frames:v", "1", "-f", "image2pipe", "-"])
+                    .output();
+                if let Ok(o) = out && o.status.success() && let Ok(img) = image::load_from_memory(&o.stdout) {
+                    let dim = img.width().min(img.height()).clamp(64, 512);
+                    let cropped = img.crop_imm((img.width() - dim) / 2, (img.height() - dim) / 2, dim, dim).to_rgba8();
+                    let mut rgba = cropped.into_raw();
+                    let half = (dim as f32) * 0.5;
+                    for y in 0..dim {
+                        for x in 0..dim {
+                            let dx = (x as f32 + 0.5 - half) / half;
+                            let dy = (y as f32 + 0.5 - half) / half;
+                            let r2 = dx * dx + dy * dy;
+                            let idx = ((y * dim + x) * 4) as usize;
+                            if r2 > 1.0 || r2 < 0.036 {
+                                rgba[idx + 3] = 0;
+                            }
+                        }
+                    }
+                    let cimg = egui::ColorImage::from_rgba_unmultiplied([dim as usize, dim as usize], &rgba);
+                    if let Ok(mut g) = slot.lock() && g.0 == path_bg {
+                        g.1 = Some(cimg);
+                    }
+                }
+            });
+        }
+        if self.cd_tex.as_ref().map(|t| t.0.as_str()) != Some(cur_path.as_str())
+            && let Ok(mut g) = self.cd_cover.lock()
+            && let Some(cimg) = g.1.take()
+        {
+            self.cd_tex = Some((cur_path, ctx.load_texture("spark_cd_cover", cimg, egui::TextureOptions::LINEAR)));
+        }
+        let paused = self.is_paused || self.mpv.get_property::<bool>("pause").unwrap_or(false) || self.mpv.get_property::<bool>("core-idle").unwrap_or(false);
+        let t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
+        let angle = t * 1.85;
+        let ctr = rect.center();
+        let radius = (rect.width().min(rect.height()) * 0.42).max(24.0);
+        let cyan = crate::accent_cyan();
+        let purple = crate::accent_purple();
+        painter.circle_filled(ctr + egui::Vec2::new(6.0, 8.0), radius * 1.01, Color32::from_rgba_unmultiplied(0, 0, 0, 140));
+        if let Some((_, ref tex)) = self.cd_tex {
+            let mut mesh = egui::Mesh::with_texture(tex.id());
+            let segs = 64usize;
+            let (sa, ca) = angle.sin_cos();
+            mesh.vertices.push(egui::epaint::Vertex { pos: ctr, uv: Pos2::new(0.5, 0.5), color: Color32::WHITE });
+            for i in 0..=segs {
+                let a = (i as f32) * std::f32::consts::TAU / (segs as f32);
+                let (ux, uy) = (a.cos(), a.sin());
+                let uv = Pos2::new(0.5 + 0.38 * (ux * ca + uy * sa), 0.5 + 0.38 * (-ux * sa + uy * ca));
+                mesh.vertices.push(egui::epaint::Vertex { pos: Pos2::new(ctr.x + ux * radius, ctr.y + uy * radius), uv, color: Color32::WHITE });
+                if i < segs {
+                    mesh.add_triangle(0, (i + 1) as u32, (i + 2) as u32);
+                }
+            }
+            painter.add(egui::Shape::mesh(mesh));
+        } else {
+            painter.circle_filled(ctr, radius, Color32::from_rgb(24, 30, 46));
+            for ring in [0.88_f32, 0.72, 0.56, 0.40] {
+                painter.circle_stroke(ctr, radius * ring, Stroke::new(1.0, Color32::from_rgba_unmultiplied(cyan.r(), cyan.g(), cyan.b(), 45)));
+            }
+            let sp = Pos2::new(ctr.x + angle.cos() * radius * 0.62, ctr.y + angle.sin() * radius * 0.62);
+            painter.circle_filled(sp, radius * 0.08, purple);
+        }
+        // Fixed iridescent CD light sheen & chrome center hub
+        for (a_off, col) in [(0.45_f32, cyan), (3.59, purple)] {
+            let mut fan = vec![ctr];
+            for k in 0..=10 {
+                let a = a_off - 0.28 + (k as f32) * 0.056;
+                fan.push(Pos2::new(ctr.x + a.cos() * radius * 0.98, ctr.y + a.sin() * radius * 0.98));
+            }
+            painter.add(egui::Shape::convex_polygon(fan, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 26), Stroke::NONE));
+        }
+        painter.circle_stroke(ctr, radius, Stroke::new(2.0, Color32::from_rgba_unmultiplied(220, 235, 255, 110)));
+        painter.circle_filled(ctr, radius * 0.19, Color32::from_rgba_unmultiplied(210, 225, 240, 170));
+        painter.circle_stroke(ctr, radius * 0.19, Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 180)));
+        painter.circle_filled(ctr, radius * 0.085, Color32::from_rgb(10, 12, 20));
+        if !paused { ctx.request_repaint(); }
+    }
+
     pub fn paint_playback(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
         if self.is_tracker_playing() {
             let split_y = rect.top() + rect.height() * (2.0 / 3.0);
@@ -619,6 +750,8 @@ impl PlayerPane {
             }
             self.paint_tracker_sheet(painter, bot_rect);
             self.paint_crt_overlay(painter, rect);
+        } else if self.is_audio_playing() {
+            self.paint_spinning_cd(ctx, painter, rect);
         } else {
             self.paint_video_in_rect(painter, rect);
         }
