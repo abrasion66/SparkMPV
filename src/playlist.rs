@@ -163,7 +163,7 @@ impl PlaylistPane {
                     );
                     if ui
                         .add(sim_btn)
-                        .on_hover_text("Ajouter les épisodes ou suites similaires")
+                        .on_hover_text("Add similar episodes or sequels")
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                     {
@@ -273,7 +273,7 @@ impl PlaylistPane {
                                 );
                             }
 
-                            // 1. Croix de suppression tout à gauche (devant le numéro de place)
+                            // 1. Red remove cross on the far left (before track number)
                             let remove_size = Vec2::new(18.0, 18.0);
                             let remove_rect = egui::Rect::from_center_size(
                                 egui::pos2(rect.left() + 13.0, rect.center().y),
@@ -297,17 +297,13 @@ impl PlaylistPane {
                                 egui::Align2::CENTER_CENTER,
                                 "✕",
                                 egui::FontId::proportional(10.5),
-                                if remove_resp.hovered() {
-                                    accent_red()
-                                } else {
-                                    text_muted()
-                                },
+                                accent_red(),
                             );
                             if remove_resp.clicked() {
                                 to_remove = Some(i);
                             }
 
-                            // 2. Timestamp mémorisé aligné contre le bord droit, avec espace confortable
+                            // 2. Saved timestamp aligned to the right edge
                             let mut right_limit = rect.right() - 8.0;
                             if let Some(ts) = saved_ts {
                                 let time_str = Self::format_time(ts.pos);
@@ -328,7 +324,7 @@ impl PlaylistPane {
                                 right_limit = text_pos.x - 16.0;
                             }
 
-                            // 3. Numéro de place + nom de fichier sans extension
+                            // 3. Track index and filename without extension
                             let content_rect = egui::Rect::from_min_max(
                                 egui::pos2(remove_rect.right() + 6.0, rect.top() + 2.0),
                                 egui::pos2(

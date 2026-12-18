@@ -165,19 +165,68 @@ impl ExplorerSearch {
     }
 
 
-    pub fn filtered_entries(&mut self, root: &Path) -> Option<Vec<DirEntryItem>> {
+    fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0, 0);
+    let (mut star_p, mut star_t) = (None, 0);
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_p = Some(pi);
+            star_t = ti;
+            pi += 1;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_t += 1;
+            ti = star_t;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn token_matches(tok: &str, hay: &str) -> bool {
+    if tok.contains('*') || tok.contains('?') {
+        let pat = if tok.starts_with('*') || tok.ends_with('*') {
+            tok.to_string()
+        } else {
+            format!("*{tok}*")
+        };
+        Self::wildcard_match(&pat, hay)
+    } else {
+        hay.contains(tok)
+    }
+}
+
+pub fn filtered_entries(&mut self, root: &Path) -> Option<Vec<DirEntryItem>> {
         if !self.active || self.query.trim().is_empty() {
             return None;
         }
         self.ensure_cache(root);
+        if self.query.trim() == "*" {
+            return Some(self.cached_items.clone());
+        }
+
         let mut inc = Vec::new();
         let mut exc = Vec::new();
+
         for tok in self.query.split_whitespace() {
-            if let Some(r) = tok.strip_prefix(45 as char) {
+            if tok == "*" {
+                continue;
+            }
+            if let Some(r) = tok.strip_prefix('-') {
                 if !r.is_empty() {
                     exc.push(r.to_lowercase());
                 }
-            } else if let Some(r) = tok.strip_prefix(43 as char) {
+            } else if let Some(r) = tok.strip_prefix('+') {
                 if !r.is_empty() {
                     inc.push(r.to_lowercase());
                 }
@@ -185,12 +234,13 @@ impl ExplorerSearch {
                 inc.push(tok.to_lowercase());
             }
         }
+
         let res = self
             .cached_items
             .iter()
             .filter(|item| {
                 let hay = item.name.to_lowercase();
-                !exc.iter().any(|e| hay.contains(e)) && inc.iter().all(|i| hay.contains(i))
+                !exc.iter().any(|e| Self::token_matches(e, &hay)) && inc.iter().all(|i| Self::token_matches(i, &hay))
             })
             .cloned()
             .collect();

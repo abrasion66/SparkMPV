@@ -88,6 +88,55 @@ pub struct ExplorerPane {
     confirm_del: Vec<PathBuf>,
     pub search: ExplorerSearch,
     last_selected_per_dir: HashMap<PathBuf, PathBuf>,
+    pub filter_audio: bool,
+    pub filter_video: bool,
+}
+
+fn is_format_allowed(fmt: &str, filter_audio: bool, filter_video: bool) -> bool {
+    let is_audio = matches!(fmt, "MP3" | "FLAC" | "OGG" | "WAV" | "M4A");
+    let is_video = matches!(fmt, "MKV" | "MP4" | "WEBM" | "MOV" | "AVI" | "MPEG" | "TS" | "FLV" | "WMV" | "3GP");
+    !(is_audio && !filter_audio) && !(is_video && !filter_video)
+}
+
+fn has_matching_ext_hint(path: &std::path::Path, filter_audio: bool, filter_video: bool) -> bool {
+    match path.extension().and_then(|e| e.to_str()) {
+        None => true,
+        Some(ext) => {
+            let e = ext.to_ascii_lowercase();
+            let is_aud = matches!(e.as_str(), "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac" | "wma");
+            let is_vid = matches!(e.as_str(), "mkv" | "mp4" | "m4v" | "webm" | "mov" | "avi" | "mpg" | "mpeg" | "ts" | "m2ts" | "mts" | "flv" | "wmv" | "3gp");
+            (is_aud && filter_audio) || (is_vid && filter_video)
+        }
+    }
+}
+
+fn dir_has_matching_media(dir: &std::path::Path, filter_audio: bool, filter_video: bool, depth: usize) -> bool {
+    if (!filter_audio && !filter_video) || depth > 2 {
+        return false;
+    }
+    let Ok(rd) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let raw = entry.file_name().to_string_lossy().to_string();
+        if raw.starts_with('.') {
+            continue;
+        }
+        let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or_else(|_| path.is_dir());
+        if is_dir {
+            if dir_has_matching_media(&path, filter_audio, filter_video, depth + 1) {
+                return true;
+            }
+        } else if has_matching_ext_hint(&path, filter_audio, filter_video)
+            && let Some(fmt) = detect_media_format(&path)
+            && fmt != "LIB"
+            && is_format_allowed(fmt, filter_audio, filter_video)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 impl ExplorerPane {
@@ -112,6 +161,8 @@ impl ExplorerPane {
             confirm_del: Vec::new(),
             search: ExplorerSearch::new(),
             last_selected_per_dir: HashMap::new(),
+            filter_audio: true,
+            filter_video: true,
         };
         pane.refresh();
         pane
@@ -146,13 +197,18 @@ impl ExplorerPane {
                             continue;
                         }
                         if path.is_dir() {
-                            dirs.push(DirEntryItem {
-                                name: raw_name,
-                                path,
-                                is_dir: true,
-                                format_tag: None,
-                            });
+                            if dir_has_matching_media(&path, self.filter_audio, self.filter_video, 0) {
+                                dirs.push(DirEntryItem {
+                                    name: raw_name,
+                                    path,
+                                    is_dir: true,
+                                    format_tag: None,
+                                });
+                            }
                         } else if let Some(fmt) = detect_media_format(&path) {
+                            if !is_format_allowed(fmt, self.filter_audio, self.filter_video) {
+                                continue;
+                            }
                             let stem = path
                                 .file_stem()
                                 .and_then(|s| s.to_str())
@@ -460,7 +516,7 @@ impl ExplorerPane {
         }
         let added_files = None;
         let mut play_direct = None;
-        let mut toggle_search = false;
+        
 
         if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
             self.dragged_files.clear();
@@ -577,16 +633,53 @@ impl ExplorerPane {
                 });
                 ui.add_space(4.0);
 
-                let path_str = self.current_dir.to_string_lossy();
+                let path_str = self.current_dir.to_string_lossy().to_string();
+                ui.horizontal(|ui| {
                 ui.add(
                     egui::Label::new(
-                        RichText::new(path_str.as_ref())
+                        RichText::new(&path_str)
                             .size(11.0)
                             .color(accent_cyan())
                             .monospace(),
                     )
                     .truncate(),
                 );
+                if crate::detect::is_library_mount(&self.current_dir) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let v_col = if self.filter_video { bg_card() } else { text_muted() };
+                        let v_bg = if self.filter_video { accent_cyan() } else { bg_card() };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Video").size(10.5).strong().monospace().color(v_col),
+                                )
+                                .fill(v_bg),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            self.filter_video = !self.filter_video;
+                            self.refresh();
+                        }
+
+                        let a_col = if self.filter_audio { bg_card() } else { text_muted() };
+                        let a_bg = if self.filter_audio { accent_cyan() } else { bg_card() };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Audio").size(10.5).strong().monospace().color(a_col),
+                                )
+                                .fill(a_bg),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            self.filter_audio = !self.filter_audio;
+                            self.refresh();
+                        }
+                    });
+                }
+            });
                 ui.add_space(4.0);
 
                 if !self.confirm_del.is_empty() {
