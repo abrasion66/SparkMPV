@@ -50,19 +50,12 @@ impl FullscreenState {
     pub fn handle_keyboard(&mut self, ui: &mut egui::Ui) -> bool {
         let mut next_mode = None;
 
-        ui.input(|i| {
-            if self.is_video_only() && i.key_pressed(Key::Escape) {
+        ui.input_mut(|i| {
+            if self.is_video_only() && i.consume_key(egui::Modifiers::NONE, Key::Escape) {
                 next_mode = Some(ViewMode::Normal);
                 return;
             }
-
-            let plain_f = i.key_pressed(Key::F)
-                && !i.modifiers.shift
-                && !i.modifiers.ctrl
-                && !i.modifiers.alt
-                && !i.modifiers.command;
-
-            if plain_f {
+            if i.consume_key(egui::Modifiers::NONE, Key::F) {
                 let next = match self.mode {
                     ViewMode::Normal => ViewMode::WindowExpanded,
                     ViewMode::WindowExpanded => ViewMode::Fullscreen,

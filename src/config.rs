@@ -12,6 +12,8 @@ pub struct AppConfig {
     pub language: String,
     pub theme: String,
     pub last_dir: PathBuf,
+    pub filter_audio: bool,
+    pub filter_video: bool,
     pub timestamps: HashMap<String, SavedTimestamp>,
 }
 
@@ -44,6 +46,8 @@ impl AppConfig {
             language: "default".to_string(),
             theme: "Tokyo Night".to_string(),
             last_dir: default_dir,
+            filter_audio: true,
+            filter_video: true,
             timestamps: Self::load_timestamps(),
         };
 
@@ -63,7 +67,9 @@ impl AppConfig {
                         "theme" if !val.is_empty() => {
                             cfg.theme = val.to_string();
                         }
-                        "last_dir" if !val.is_empty() => {
+                        "filter_audio" => { cfg.filter_audio = val != "false"; }
+                    "filter_video" => { cfg.filter_video = val != "false"; }
+                    "last_dir" if !val.is_empty() => {
                             let p = PathBuf::from(val);
                             if p.is_dir() {
                                 cfg.last_dir = p;
@@ -84,16 +90,26 @@ impl AppConfig {
 language = {}
 theme = {}
 last_dir = {}
+filter_audio = {}
+filter_video = {}
 ",
             self.language,
             self.theme,
-            self.last_dir.to_string_lossy()
+            self.last_dir.to_string_lossy(),
+            self.filter_audio,
+            self.filter_video
         );
         let _ = fs::write(Self::config_path(), content);
     }
 
     pub fn set_language(&mut self, lang: impl Into<String>) {
         self.language = lang.into();
+        self.save();
+    }
+
+    pub fn set_library_filters(&mut self, audio: bool, video: bool) {
+        self.filter_audio = audio;
+        self.filter_video = video;
         self.save();
     }
 

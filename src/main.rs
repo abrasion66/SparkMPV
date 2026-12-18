@@ -104,7 +104,7 @@ impl SparkPlayerApp {
         let _ = mpv.set_property("volume", controls.volume as i64);
 
         let player = PlayerPane::new(cc, Arc::clone(&mpv));
-        let explorer = ExplorerPane::new(Some(config.last_dir.clone()));
+        let explorer = ExplorerPane::new(Some(config.last_dir.clone()), config.filter_audio, config.filter_video);
         let mut playlist = PlaylistPane::new();
         let (saved_items, saved_sel) = AppConfig::load_playlist();
         playlist.items = saved_items;
@@ -545,9 +545,7 @@ impl SparkPlayerApp {
 
     fn handle_global_keyboard(&mut self, ui: &mut egui::Ui) {
         self.fs_overlay.handle_keyboard(ui);
-        if !self.fs_overlay.active
-            && !ui.ctx().egui_wants_keyboard_input()
-            && !self.explorer.search.active
+        if !self.fs_overlay.active && !self.explorer.search.active && !self.explorer.is_renaming()
         {
             self.fullscreen.handle_keyboard(ui);
         }

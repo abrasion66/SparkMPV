@@ -140,7 +140,11 @@ fn dir_has_matching_media(dir: &std::path::Path, filter_audio: bool, filter_vide
 }
 
 impl ExplorerPane {
-    pub fn new(initial_dir: Option<PathBuf>) -> Self {
+    pub fn is_renaming(&self) -> bool {
+        self.renaming_path.is_some()
+    }
+
+    pub fn new(initial_dir: Option<PathBuf>, filter_audio: bool, filter_video: bool) -> Self {
         let dir = initial_dir.filter(|d| d.is_dir()).unwrap_or_else(|| {
             std::env::var("HOME")
                 .map(PathBuf::from)
@@ -161,8 +165,8 @@ impl ExplorerPane {
             confirm_del: Vec::new(),
             search: ExplorerSearch::new(),
             last_selected_per_dir: HashMap::new(),
-            filter_audio: true,
-            filter_video: true,
+            filter_audio,
+            filter_video,
         };
         pane.refresh();
         pane
@@ -659,6 +663,7 @@ impl ExplorerPane {
                             .clicked()
                         {
                             self.filter_video = !self.filter_video;
+                            config.set_library_filters(self.filter_audio, self.filter_video);
                             self.refresh();
                         }
 
@@ -675,6 +680,7 @@ impl ExplorerPane {
                             .clicked()
                         {
                             self.filter_audio = !self.filter_audio;
+                            config.set_library_filters(self.filter_audio, self.filter_video);
                             self.refresh();
                         }
                     });
