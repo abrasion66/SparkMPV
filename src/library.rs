@@ -1,3 +1,10 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static LIBRARY_DIRTY: AtomicBool = AtomicBool::new(false);
+
+pub fn take_library_dirty() -> bool {
+    LIBRARY_DIRTY.swap(false, Ordering::Relaxed)
+}
 use crate::{accent_cyan, accent_purple, accent_red, bg_panel, text_main, text_muted};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Vec2};
 use std::collections::BTreeSet;
@@ -30,6 +37,7 @@ pub fn save_library(dirs: &[PathBuf]) {
     let data: String = dirs.iter().map(|p| format!("{}
 ", p.display())).collect();
     let _ = fs::write(cache_file(), data);
+    LIBRARY_DIRTY.store(true, Ordering::Relaxed);
 }
 
 pub struct LibraryWindow {

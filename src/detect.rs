@@ -80,9 +80,22 @@ pub fn detect_media_format(path: &Path) -> Option<&'static str> {
     if h.starts_with(b"ID3") || (h[0] == 0xFF && (h[1] == 0xFB || h[1] == 0xF3 || h[1] == 0xF2)) {
         return Some("MP3");
     }
-
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sav")) {
+        return Some("LIB");
+    }
     None
 }
+/// Retourne le point de montage virtuel de la bibliothèque (backed by library.sav)
+pub fn virtual_library_mount() -> (String, std::path::PathBuf) {
+    let mount_dir = std::env::temp_dir().join("sparkmpv_library");
+    let _ = std::fs::create_dir_all(&mount_dir);
+    ("Library".to_string(), mount_dir)
+}
+
+pub fn is_library_mount(path: &Path) -> bool {
+    path == std::env::temp_dir().join("sparkmpv_library")
+}
+
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() || haystack.len() < needle.len() {

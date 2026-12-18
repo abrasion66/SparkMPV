@@ -62,6 +62,7 @@ fn detect_mounted_volumes() -> Vec<(String, PathBuf)> {
     }
 
     volumes.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    volumes.insert(0, crate::detect::virtual_library_mount());
     volumes
 }
 
@@ -131,6 +132,52 @@ impl ExplorerPane {
                 format_tag: None,
             });
         }
+        if crate::detect::is_library_mount(&self.current_dir) {
+            let mut dirs = Vec::new();
+            let mut files = Vec::new();
+            for lib_dir in crate::library::load_library() {
+                if let Ok(read_dir) = fs::read_dir(&lib_dir) {
+                    for entry in read_dir.flatten() {
+                        let path = entry.path();
+                        let raw_name = entry.file_name().to_string_lossy().to_string();
+                        if raw_name.starts_with('.') {
+                            continue;
+                        }
+                        if path.is_dir() {
+                            dirs.push(DirEntryItem {
+                                name: raw_name,
+                                path,
+                                is_dir: true,
+                                format_tag: None,
+                            });
+                        } else if let Some(fmt) = detect_media_format(&path) {
+                            let stem = path
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or(&raw_name)
+                                .to_string();
+                            files.push(DirEntryItem {
+                                name: stem,
+                                path,
+                                is_dir: false,
+                                format_tag: Some(fmt.to_string()),
+                            });
+                        }
+                    }
+                }
+            }
+            dirs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            self.entries.extend(dirs);
+            self.entries.extend(files);
+            if !self.entries.is_empty() {
+                self.selected_indices.insert(0);
+                self.anchor_idx = Some(0);
+            }
+            return;
+        }
+
 
         if let Ok(read_dir) = fs::read_dir(&self.current_dir) {
             let mut dirs = Vec::new();
@@ -394,6 +441,9 @@ impl ExplorerPane {
         lang: &LangManager,
         config: &mut AppConfig,
     ) -> (bool, Option<Vec<PathBuf>>, Option<PathBuf>) {
+        if crate::detect::is_library_mount(&self.current_dir) && crate::library::take_library_dirty() {
+            self.refresh();
+        }
         let added_files = None;
         let mut play_direct = None;
 
