@@ -80,7 +80,6 @@ impl PlayerPane {
     pub fn paint_video_in_rect(&self, painter: &egui::Painter, rect: Rect) {
         painter.ctx().request_repaint_after(std::time::Duration::from_millis(16));
         painter.rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
-
         let Some(r_ctx) = &self.render_ctx else {
             return;
         };
@@ -229,118 +228,193 @@ impl PlayerPane {
 
 
 
-    pub fn paint_shaded_cube(&self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
+    pub fn paint_dot_tunnel(&self, painter: &egui::Painter, rect: Rect, t: f32) {
         painter.rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
-        let paused = self.is_paused
-            || self.mpv.get_property::<bool>("pause").unwrap_or(false)
-            || self.mpv.get_property::<bool>("core-idle").unwrap_or(false);
+        let cyan = crate::accent_cyan();
+        let purple = crate::accent_purple();
+        let (rings, dots_per_ring) = (32usize, 96usize);
+        let tunnel_r = rect.width().max(rect.height()) * (0.43 + 0.04 * (t * 2.2).sin());
+        let scroll = (t * 3.8).fract();
+        for r_i in 0..rings {
+            let depth_norm = ((r_i as f32) + (1.0 - scroll)) / (rings as f32);
+            let z = 0.55 + depth_norm.powf(1.55) * 21.0;
+            let persp = 1.75 / z;
+            let bend_x = (t * 1.65 - z * 0.28).sin() * rect.width() * 0.18 * depth_norm;
+            let bend_y = (t * 1.30 - z * 0.24).cos() * rect.height() * 0.14 * depth_norm;
+            let ring_cx = rect.center().x + bend_x;
+            let ring_cy = rect.center().y + bend_y;
+            let fade = (1.0 - depth_norm).powf(0.85) * (depth_norm * 18.0).clamp(0.0, 1.0);
+            let alpha = (fade * 215.0) as u8;
+            if alpha < 8 { continue; }
+            let scale_ui = (rect.width() / 640.0).clamp(0.75, 2.0);
+            let dot_rad = ((0.50 + persp.powf(1.35) * 5.8) * scale_ui).clamp(0.65, 22.0);
+            for d_i in 0..dots_per_ring {
+                let ang = (d_i as f32) * std::f32::consts::TAU / (dots_per_ring as f32);
+                let dx = ring_cx + ang.cos() * tunnel_r * persp;
+                let dy = ring_cy + ang.sin() * tunnel_r * persp;
+                let cur_pos = Pos2::new(dx, dy);
+                if rect.contains(cur_pos) {
+                    let wave = (t * 1.6 - z * 0.55 + ang * 2.0).sin() * 0.5 + 0.5;
+                    let warm = (t * 1.1 + z * 0.35 - ang).cos() * 0.5 + 0.5;
+                    let r_u = (purple.r() as f32 * (1.0 - wave) + cyan.r() as f32 * wave + warm * 55.0).clamp(0.0, 255.0) as u8;
+                    let g_u = (purple.g() as f32 * (1.0 - wave) + cyan.g() as f32 * wave + (1.0 - warm) * 35.0).clamp(0.0, 255.0) as u8;
+                    let b_u = (purple.b() as f32 * (1.0 - wave) + cyan.b() as f32 * wave + 25.0).clamp(0.0, 255.0) as u8;
+                    let col = Color32::from_rgba_unmultiplied(r_u, g_u, b_u, alpha);
+                    for step in (1..=6_u32).rev() {
+                        let frac = (step as f32) / 6.0;
+                        let dt = frac * 0.10;
+                        let p_scroll = ((t - dt).max(0.0) * 3.8).fract();
+                        let p_dn = ((r_i as f32) + (1.0 - p_scroll)) / (rings as f32);
+                        if (p_dn - depth_norm).abs() > 0.25 { continue; }
+                        let pz = 0.55 + p_dn.powf(1.55) * 21.0;
+                        let ppersp = 1.75 / pz;
+                        let pcx = rect.center().x + ((t - dt) * 1.65 - pz * 0.28).sin() * rect.width() * 0.18 * p_dn;
+                        let pcy = rect.center().y + ((t - dt) * 1.30 - pz * 0.24).cos() * rect.height() * 0.14 * p_dn;
+                        let ppos = Pos2::new(pcx + ang.cos() * tunnel_r * ppersp, pcy + ang.sin() * tunnel_r * ppersp);
+                        let decay = (1.0 - frac).powf(2.1);
+                        let p_alpha = (alpha as f32 * decay * 0.40) as u8;
+                        if p_alpha > 4 {
+                            let p_rad = (dot_rad * (0.45 + 0.55 * (1.0 - frac))).max(0.5);
+                            let p_col = Color32::from_rgba_unmultiplied(
+                                (r_u as f32 * 0.55) as u8,
+                                (g_u as f32 * 0.85 + 35.0 * decay).min(255.0) as u8,
+                                (b_u as f32 * 0.75 + 25.0 * decay).min(255.0) as u8,
+                                p_alpha,
+                            );
+                            painter.circle_filled(ppos, p_rad, p_col);
+                        }
+                    }
+                    painter.circle_filled(cur_pos, dot_rad, col);
+                }
+            }
+        }
+
+    }
+
+    pub fn paint_shaded_cube(&self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
+        let paused = self.is_paused || self.mpv.get_property::<bool>("pause").unwrap_or(false) || self.mpv.get_property::<bool>("core-idle").unwrap_or(false);
         let t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
         let (ax, ay, az) = (t * 0.75, t * 1.15, t * 0.45);
-
-        let vertices: [[f32; 3]; 8] = [
-            [-1.0, -1.0, -1.0], [ 1.0, -1.0, -1.0],
-            [ 1.0,  1.0, -1.0], [-1.0,  1.0, -1.0],
-            [-1.0, -1.0,  1.0], [ 1.0, -1.0,  1.0],
-            [ 1.0,  1.0,  1.0], [-1.0,  1.0,  1.0],
-        ];
-
-        let faces: [[usize; 4]; 6] = [
-            [0, 3, 2, 1], // Back
-            [4, 5, 6, 7], // Front
-            [0, 1, 5, 4], // Bottom
-            [2, 3, 7, 6], // Top
-            [0, 4, 7, 3], // Left
-            [1, 2, 6, 5], // Right
-        ];
-
-        let base_scale = rect.width().min(rect.height()) * 0.24;
-        let scale = base_scale * (1.0 + 0.10 * (t * 1.6).sin());
-        let max_dx = (rect.width() * 0.28 - scale * 0.5).max(0.0);
-        let max_dy = (rect.height() * 0.14 - scale * 0.2).max(0.0);
-        let center = Pos2::new(
-            rect.center().x + (t * 0.95).sin() * max_dx,
-            rect.center().y + (t * 1.45).cos() * max_dy,
+        let pts3 = [[-1.0_f32,-1.0,-1.0],[1.0,-1.0,-1.0],[1.0,1.0,-1.0],[-1.0,1.0,-1.0],[-1.0,-1.0,1.0],[1.0,-1.0,1.0],[1.0,1.0,1.0],[-1.0,1.0,1.0]];
+        let orbit_angle = t * 0.95;
+        let orbit_z = orbit_angle.sin();
+        let depth_scale = 1.0 + 0.38 * orbit_z;
+        let scale = rect.width().min(rect.height()) * 0.23 * depth_scale;
+        let orbit_rx = rect.width() * 0.44;
+        let ctr = Pos2::new(
+            rect.center().x + orbit_angle.cos() * orbit_rx,
+            rect.center().y + (t * 1.35).cos() * (rect.height() * 0.12),
         );
-        let (sx, cx) = ax.sin_cos();
-        let (sy, cy) = ay.sin_cos();
-        let (sz, cz) = az.sin_cos();
-
-        let mut rotated = [[0.0_f32; 3]; 8];
-        let mut projected = [Pos2::ZERO; 8];
-
-        for (i, &[x0, y0, z0]) in vertices.iter().enumerate() {
-            // Strict orthogonal 3D rotation (X -> Y -> Z)
-            let y1 = y0 * cx - z0 * sx;
-            let z1 = y0 * sx + z0 * cx;
-
-            let x2 = x0 * cy + z1 * sy;
-            let z2 = -x0 * sy + z1 * cy;
-
-            let x3 = x2 * cz - y1 * sz;
-            let y3 = x2 * sz + y1 * cz;
-
-            rotated[i] = [x3, y3, z2];
+        let ((sx, cx), (sy, cy), (sz, cz)) = (ax.sin_cos(), ay.sin_cos(), az.sin_cos());
+        let mut rot = [[0.0_f32; 3]; 8];
+        let mut prj = [Pos2::ZERO; 8];
+        for (i, &[x0, y0, z0]) in pts3.iter().enumerate() {
+            let (y1, z1) = (y0 * cx - z0 * sx, y0 * sx + z0 * cx);
+            let (x2, z2) = (x0 * cy + z1 * sy, -x0 * sy + z1 * cy);
+            let (x3, y3) = (x2 * cz - y1 * sz, x2 * sz + y1 * cz);
+            rot[i] = [x3, y3, z2];
             let fov = 3.8 / (z2 + 4.8);
-            projected[i] = Pos2::new(center.x + x3 * scale * fov, center.y + y3 * scale * fov);
+            prj[i] = Pos2::new(ctr.x + x3 * scale * fov, ctr.y + y3 * scale * fov);
         }
-
-        // Normalized directional lightsource (top-left-front)
-        let lx: f32 = -0.55;
-        let ly: f32 = -0.65;
-        let lz: f32 = -0.52;
-
-        let mut visible_faces: Vec<(usize, f32, f32)> = Vec::with_capacity(6);
-
+        let faces = [[0,3,2,1],[4,5,6,7],[0,1,5,4],[2,3,7,6],[0,4,7,3],[1,2,6,5]];
+        let mut f_light = [0.15_f32; 6];
+        let mut f_front = [false; 6];
         for (idx, f) in faces.iter().enumerate() {
-            let v0 = rotated[f[0]];
-            let v1 = rotated[f[1]];
-            let v2 = rotated[f[2]];
-            let v3 = rotated[f[3]];
-
-            // Face centroid points strictly outward from origin
-            let cx_f = (v0[0] + v1[0] + v2[0] + v3[0]) * 0.25;
-            let cy_f = (v0[1] + v1[1] + v2[1] + v3[1]) * 0.25;
-            let cz_f = (v0[2] + v1[2] + v2[2] + v3[2]) * 0.25;
-
-            // Outward normal is simply the normalized face centroid for a centered cube
-            let len = (cx_f * cx_f + cy_f * cy_f + cz_f * cz_f).sqrt().max(1e-5);
-            let nx = cx_f / len;
-            let ny = cy_f / len;
-            let nz = cz_f / len;
-
-            // Perspective backface culling: camera sits at (0, 0, -4.8)
-            let view_dot = nx * (-cx_f) + ny * (-cy_f) + nz * (-4.8 - cz_f);
-            if view_dot <= 0.0 {
-                continue;
+            let (v0, v1, v2, v3) = (rot[f[0]], rot[f[1]], rot[f[2]], rot[f[3]]);
+            let (cx, cy, cz) = ((v0[0]+v1[0]+v2[0]+v3[0])*0.25, (v0[1]+v1[1]+v2[1]+v3[1])*0.25, (v0[2]+v1[2]+v2[2]+v3[2])*0.25);
+            let len = (cx*cx + cy*cy + cz*cz).sqrt().max(1e-5);
+            let (nx, ny, nz) = (cx/len, cy/len, cz/len);
+            f_front[idx] = nx * (-cx) + ny * (-cy) + nz * (-4.8 - cz) > 0.0;
+            f_light[idx] = (0.15 + 0.85 * (nx * -0.55 + ny * -0.65 + nz * -0.52).max(0.0)).clamp(0.0, 1.0);
+            if f_front[idx] {
+                let pts = vec![prj[f[0]], prj[f[1]], prj[f[2]], prj[f[3]]];
+                painter.add(egui::Shape::convex_polygon(pts, Color32::from_rgba_unmultiplied(4, 6, 12, 191), Stroke::NONE));
             }
-
-            let ndotl = (nx * lx + ny * ly + nz * lz).max(0.0);
-            let intensity = (0.14 + 0.86 * ndotl).clamp(0.0, 1.0);
-
-            visible_faces.push((idx, cz_f, intensity));
+        }
+        let rad_b = 0.34_f32;
+        let lim = 1.0 - rad_b;
+        let tri = |v: f32| -> f32 { 1.0 - 4.0 * ((v * 0.5).fract() - 0.5).abs() };
+        let (bx, by, bz) = (tri(t * 1.35 + 0.15) * lim, tri(t * 1.72 + 0.48) * lim, tri(t * 1.15 + 0.81) * lim);
+        let sq = |c: f32| -> f32 {
+            let u = ((c.abs() - (lim - 0.26)).max(0.0) / 0.26).clamp(0.0, 1.0);
+            u * u * (3.0 - 2.0 * u) * 0.22
+        };
+        let (sx_b, sy_b, _sz_b) = (1.0 - sq(bx) + 0.45 * (sq(by) + sq(bz)), 1.0 - sq(by) + 0.45 * (sq(bx) + sq(bz)), 1.0 - sq(bz) + 0.45 * (sq(bx) + sq(by)));
+        let rot3 = |x: f32, y: f32, z: f32| -> [f32; 3] {
+            let (y1, z1) = (y * cx - z * sx, y * sx + z * cx);
+            let (x2, z2) = (x * cy + z1 * sy, -x * sy + z1 * cy);
+            [x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2]
+        };
+        let b_pos = rot3(bx, by, bz);
+        let b_fov = 3.8 / (b_pos[2] + 4.8);
+        let b_ctr = Pos2::new(ctr.x + b_pos[0] * scale * b_fov, ctr.y + b_pos[1] * scale * b_fov);
+        let rx = rad_b * scale * b_fov * sx_b;
+        let ry = rad_b * scale * b_fov * sy_b;
+        for layer in 0..7_usize {
+            let f = 1.0 - (layer as f32) * 0.125;
+            let off_x = -rx * 0.24 * (1.0 - f);
+            let off_y = -ry * 0.26 * (1.0 - f);
+            let t_col = (layer as f32) / 6.0;
+            let col = Color32::from_rgb(
+                (115.0 + 135.0 * t_col) as u8,
+                (18.0 + 75.0 * t_col) as u8,
+                (45.0 + 85.0 * t_col) as u8,
+            );
+            let mut pts = Vec::with_capacity(32);
+            for k in 0..32 {
+                let a = (k as f32) * std::f32::consts::TAU / 32.0;
+                pts.push(Pos2::new(b_ctr.x + off_x + a.cos() * rx * f, b_ctr.y + off_y + a.sin() * ry * f));
+            }
+            painter.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
+        }
+        painter.circle_filled(
+            Pos2::new(b_ctr.x - rx * 0.32, b_ctr.y - ry * 0.34),
+            (rx.min(ry) * 0.16).max(2.0),
+            Color32::from_rgba_unmultiplied(255, 225, 235, 175),
+        );
+        let (bsin, bcos) = (t * 1.6).sin_cos();
+        let (rx_s, ry_s) = (t * 0.9).sin_cos();
+        for s_i in 0..14_usize {
+            let fi = s_i as f32 + 0.5;
+            let phi = (1.0 - 2.0 * fi / 14.0).acos();
+            let theta = fi * 2.3999632;
+            let (nx0, ny0, nz0) = (phi.sin() * theta.cos(), phi.cos(), phi.sin() * theta.sin());
+            let (nx1, nz1) = (nx0 * bcos - nz0 * bsin, nx0 * bsin + nz0 * bcos);
+            let (ny2, nz2) = (ny0 * ry_s - nz1 * rx_s, ny0 * rx_s + nz1 * ry_s);
+            if nz2 < -0.08 {
+                let sc = Pos2::new(b_ctr.x + nx1 * rx * 0.90, b_ctr.y + ny2 * ry * 0.90);
+                let depth = (-nz2).clamp(0.0, 1.0);
+                let sr = (rx.min(ry) * 0.21 * depth.sqrt()).max(2.0);
+                let mut star_pts = Vec::with_capacity(10);
+                for v in 0..10 {
+                    let ang = (v as f32) * std::f32::consts::TAU / 10.0 - std::f32::consts::FRAC_PI_2 + t * 0.8;
+                    let r_v = if v % 2 == 0 { sr } else { sr * 0.42 };
+                    star_pts.push(Pos2::new(sc.x + ang.cos() * r_v * sx_b, sc.y + ang.sin() * r_v * sy_b));
+                }
+                painter.add(egui::Shape::convex_polygon(star_pts, Color32::from_rgb(255, 225, 95), Stroke::NONE));
+            }
         }
 
-        visible_faces.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-
-        for (face_idx, _, light) in visible_faces {
-            let f = faces[face_idx];
-            let pts = vec![
-                projected[f[0]],
-                projected[f[1]],
-                projected[f[2]],
-                projected[f[3]],
-            ];
-
-            let shade = (24.0 + 231.0 * light) as u8;
-            let fill = Color32::from_rgb((shade as f32 * 0.35) as u8, (shade as f32 * 0.82) as u8, shade);
-
-            painter.add(egui::Shape::convex_polygon(pts, fill, Stroke::NONE));
+        let edges: [(usize, usize, usize, usize); 12] = [
+            (0,1,0,2),(1,2,0,5),(2,3,0,3),(3,0,0,4),
+            (4,5,1,2),(5,6,1,5),(6,7,1,3),(7,4,1,4),
+            (0,4,2,4),(1,5,2,5),(2,6,3,5),(3,7,3,4),
+        ];
+        let mut sorted: Vec<(f32, usize)> = edges.iter().enumerate().map(|(i,(a,b,_,_))| ((rot[*a][2]+rot[*b][2])*0.5, i)).collect();
+        sorted.sort_by(|a,b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (_, ei) in sorted {
+            let (a, b, fa, fb) = edges[ei];
+            let visible = f_front[fa] || f_front[fb];
+            let light = f_light[fa].max(f_light[fb]);
+            let shade = (35.0 + 220.0 * light) as u8;
+            let alpha = if visible { 255 } else { 55 };
+            let col = Color32::from_rgba_unmultiplied((shade as f32 * 0.35) as u8, (shade as f32 * 0.85) as u8, shade, alpha);
+            let width = if visible { 1.4 + 1.8 * light } else { 1.0 };
+            painter.line_segment([prj[a], prj[b]], Stroke::new(width, col));
         }
-
-        if !paused {
-            ctx.request_repaint();
-        }
+        if !paused { ctx.request_repaint(); }
     }
+
     pub fn paint_tracker_sheet(&mut self, painter: &egui::Painter, rect: Rect) {
         painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(8, 12, 20));
         let cyan = crate::accent_cyan();
@@ -371,11 +445,12 @@ impl PlayerPane {
 
         let chans = data.timeline[0].3.len().max(1);
         // Responsive monospace sizing across full width
-        let total_chars = (8 + chans * 12) as f32;
-        let font_w = ((rect.width() - 20.0) / (total_chars * 0.61)).clamp(10.0, 26.0);
-        let font_h = (rect.height() / 11.5).clamp(10.0, 24.0);
+        let usable_w_est = (rect.width() - 16.0).max(40.0);
+        let col_w_est = (usable_w_est * 0.88) / (chans as f32);
+        let font_w = ((col_w_est - 4.0) / (10.0 * 0.61)).clamp(5.0, 26.0);
+        let font_h = (rect.height() / 11.5).clamp(7.0, 24.0);
         let font_size = font_w.min(font_h);
-        let row_h = (font_size * 1.40).max(15.0);
+        let row_h = (font_size * 1.42).max(11.0);
         let font = egui::FontId::monospace(font_size);
 
         let clipped = painter.with_clip_rect(rect.shrink(4.0));
@@ -512,15 +587,38 @@ impl PlayerPane {
     }
 
 
+    pub fn paint_crt_overlay(&self, painter: &egui::Painter, rect: Rect) {
+        let clipped = painter.with_clip_rect(rect);
+        let scan_col = Color32::from_rgba_unmultiplied(0, 0, 0, 56);
+        let mut y = rect.top();
+        while y < rect.bottom() {
+            clipped.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], Stroke::new(1.2, scan_col));
+            y += 3.0;
+        }
+        clipped.rect_stroke(
+            rect,
+            CornerRadius::same(6),
+            Stroke::new(6.0, Color32::from_rgba_unmultiplied(0, 12, 18, 110)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
     pub fn paint_playback(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
         if self.is_tracker_playing() {
             let split_y = rect.top() + rect.height() * (2.0 / 3.0);
             let top_rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, split_y));
             let bot_rect = Rect::from_min_max(Pos2::new(rect.min.x, split_y + 2.0), rect.max);
             let t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
-            self.paint_shaded_cube(ctx, painter, top_rect);
-            self.paint_instrument_credits(painter, top_rect, t);
+            self.paint_dot_tunnel(painter, top_rect, t);
+            if (t * 0.95).sin() >= 0.0 {
+                self.paint_instrument_credits(painter, top_rect, t);
+                self.paint_shaded_cube(ctx, painter, top_rect);
+            } else {
+                self.paint_shaded_cube(ctx, painter, top_rect);
+                self.paint_instrument_credits(painter, top_rect, t);
+            }
             self.paint_tracker_sheet(painter, bot_rect);
+            self.paint_crt_overlay(painter, rect);
         } else {
             self.paint_video_in_rect(painter, rect);
         }
@@ -592,6 +690,9 @@ fn period_to_note(period: u16) -> &'static str {
 
 fn parse_mod_patterns(path: &str) -> Option<ModTrackerData> {
     let data = std::fs::read(path).ok()?;
+    if data.starts_with(b"Extended Module:") { return parse_xm(&data, path); }
+    if data.len() >= 48 && &data[44..48] == b"SCRM" { return parse_s3m(&data, path); }
+    if data.starts_with(b"IMPM") { return parse_it(&data, path); }
     if data.len() < 1084 { return None; }
     let (chans, hdr, slen_off, ord_off) = match &data[1080..1084] {
         b"M.K." | b"M!K!" | b"FLT4" | b"4CHN" => (4, 1084, 950, 952),
@@ -662,6 +763,265 @@ fn parse_mod_patterns(path: &str) -> Option<ModTrackerData> {
             if !name.is_empty() {
                 instruments.push(name);
             }
+        }
+    }
+    Some(ModTrackerData { path: path.to_string(), instruments, timeline })
+}
+
+fn note_idx_to_name(n: u8) -> String {
+    const NAMES: [&str; 12] = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"];
+    if n == 0 || n > 119 { return "---".into(); }
+    let idx = (n - 1) as usize;
+    format!("{}{}", NAMES[idx % 12], idx / 12)
+}
+
+fn parse_xm(data: &[u8], path: &str) -> Option<ModTrackerData> {
+    if data.len() < 336 || !data.starts_with(b"Extended Module:") { return None; }
+    let hdr_sz = u32::from_le_bytes(data[60..64].try_into().ok()?) as usize;
+    let song_len = (u16::from_le_bytes(data[64..66].try_into().ok()?) as usize).clamp(1, 256);
+    let chans = (u16::from_le_bytes(data[68..70].try_into().ok()?) as usize).clamp(1, 32);
+    let num_pat = u16::from_le_bytes(data[70..72].try_into().ok()?) as usize;
+    let num_ins = u16::from_le_bytes(data[72..74].try_into().ok()?) as usize;
+    let mut speed = (u16::from_le_bytes(data[76..78].try_into().ok()?) as f32).max(1.0);
+    let mut bpm = (u16::from_le_bytes(data[78..80].try_into().ok()?) as f32).max(32.0);
+    let mut pos = 60 + hdr_sz;
+    let mut patterns = Vec::with_capacity(num_pat);
+    for _ in 0..num_pat {
+        if pos + 9 > data.len() { break; }
+        let ph_len = u32::from_le_bytes(data[pos..pos + 4].try_into().ok()?) as usize;
+        let rows = u16::from_le_bytes(data[pos + 5..pos + 7].try_into().ok()?) as usize;
+        let p_sz = u16::from_le_bytes(data[pos + 7..pos + 9].try_into().ok()?) as usize;
+        let p_start = pos + ph_len;
+        let p_end = (p_start + p_sz).min(data.len());
+        let mut grid = vec![vec!["--- -- ---".to_string(); chans]; rows];
+        let mut cur = p_start;
+        for r in 0..rows {
+            for c in 0..chans {
+                if cur >= p_end { break; }
+                let b = data[cur];
+                cur += 1;
+                let (mut note, mut ins, mut fx, mut param) = (0u8, 0u8, 0u8, 0u8);
+                if b & 0x80 != 0 {
+                    if b & 1 != 0 && cur < p_end { note = data[cur]; cur += 1; }
+                    if b & 2 != 0 && cur < p_end { ins = data[cur]; cur += 1; }
+                    if b & 4 != 0 && cur < p_end { cur += 1; }
+                    if b & 8 != 0 && cur < p_end { fx = data[cur]; cur += 1; }
+                    if b & 16 != 0 && cur < p_end { param = data[cur]; cur += 1; }
+                } else {
+                    note = b;
+                    if cur + 3 < p_end {
+                        ins = data[cur]; fx = data[cur + 2]; param = data[cur + 3];
+                        cur += 4;
+                    }
+                }
+                let n_s = if note == 97 { "===".into() } else { note_idx_to_name(note) };
+                let i_s = if ins == 0 { "--".into() } else { format!("{:02X}", ins) };
+                let e_s = if fx == 0 && param == 0 { "---".into() } else { format!("{:X}{:02X}", fx & 0x0F, param) };
+                grid[r][c] = format!("{} {} {}", n_s, i_s, e_s);
+            }
+        }
+        patterns.push(grid);
+        pos = p_end;
+    }
+    let mut instruments = Vec::new();
+    for _ in 0..num_ins {
+        if pos + 29 > data.len() { break; }
+        let ih_sz = u32::from_le_bytes(data[pos..pos + 4].try_into().ok()?) as usize;
+        let raw = &data[pos + 4..pos + 26];
+        let end = raw.iter().position(|&b| b == 0).unwrap_or(22);
+        let name = String::from_utf8_lossy(&raw[..end]).trim_end().to_string();
+        if !name.is_empty() { instruments.push(name); }
+        let smp_cnt = u16::from_le_bytes(data[pos + 27..pos + 29].try_into().ok()?) as usize;
+        pos += ih_sz;
+        for _ in 0..smp_cnt {
+            if pos + 40 > data.len() { break; }
+            let slen = u32::from_le_bytes(data[pos..pos + 4].try_into().ok()?) as usize;
+            pos += 40 + slen;
+        }
+    }
+    let mut timeline = Vec::new();
+    let mut cur_time = 0.0_f32;
+    for i in 0..song_len {
+        let pat = data[80 + i] as usize;
+        let Some(grid) = patterns.get(pat) else { continue; };
+        for (r, cols) in grid.iter().enumerate() {
+            for cell in cols {
+                if let Some(fx_str) = cell.split_whitespace().nth(2) {
+                    if let Ok(v) = u8::from_str_radix(&fx_str[1..], 16) {
+                        if fx_str.starts_with("F") && v > 0 {
+                            if v < 0x20 { speed = v as f32; } else { bpm = v as f32; }
+                        }
+                    }
+                }
+            }
+            timeline.push((cur_time, pat, r, cols.clone()));
+            cur_time += speed * (2.5 / bpm);
+        }
+    }
+    Some(ModTrackerData { path: path.to_string(), instruments, timeline })
+}
+
+fn s3m_note_to_name(n: u8) -> String {
+    const NAMES: [&str; 12] = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"];
+    if n == 254 { return "===".into(); }
+    if n >= 250 { return "---".into(); }
+    let hi = (n >> 4) as usize;
+    let lo = (n & 0x0F) as usize;
+    if lo >= 12 { return "---".into(); }
+    format!("{}{}", NAMES[lo], hi)
+}
+
+fn parse_s3m(data: &[u8], path: &str) -> Option<ModTrackerData> {
+    if data.len() < 96 || &data[44..48] != b"SCRM" { return None; }
+    let ord_num = u16::from_le_bytes(data[32..34].try_into().ok()?) as usize;
+    let ins_num = u16::from_le_bytes(data[34..36].try_into().ok()?) as usize;
+    let pat_num = u16::from_le_bytes(data[36..38].try_into().ok()?) as usize;
+    let speed = (data[49] as f32).max(1.0);
+    let bpm = (data[50] as f32).max(32.0);
+    let mut ch_map = [255usize; 32];
+    let mut chans = 0usize;
+    for i in 0..32 {
+        if data[64 + i] < 16 { ch_map[i] = chans; chans += 1; }
+    }
+    if chans == 0 { return None; }
+    let ptr_base = 96 + ord_num;
+    let mut instruments = Vec::new();
+    for i in 0..ins_num {
+        let off = ptr_base + i * 2;
+        if off + 2 > data.len() { break; }
+        let para = (u16::from_le_bytes(data[off..off + 2].try_into().ok()?) as usize) * 16;
+        if para + 80 <= data.len() {
+            let raw = &data[para + 48..para + 76];
+            let end = raw.iter().position(|&b| b == 0).unwrap_or(28);
+            let name = String::from_utf8_lossy(&raw[..end]).trim_end().to_string();
+            if !name.is_empty() { instruments.push(name); }
+        }
+    }
+    let mut patterns = Vec::with_capacity(pat_num);
+    for i in 0..pat_num {
+        let off = ptr_base + (ins_num + i) * 2;
+        if off + 2 > data.len() { patterns.push(Vec::new()); continue; }
+        let para = (u16::from_le_bytes(data[off..off + 2].try_into().ok()?) as usize) * 16;
+        if para + 2 > data.len() { patterns.push(Vec::new()); continue; }
+        let plen = u16::from_le_bytes(data[para..para + 2].try_into().ok()?) as usize;
+        let end = (para + 2 + plen).min(data.len());
+        let mut cur = para + 2;
+        let mut grid = vec![vec!["--- -- ---".to_string(); chans]; 64];
+        let mut row = 0usize;
+        while row < 64 && cur < end {
+            let b = data[cur]; cur += 1;
+            if b == 0 { row += 1; continue; }
+            let ch = ch_map[(b & 31) as usize];
+            let (mut note, mut ins, mut cmd, mut info) = (255u8, 0u8, 0u8, 0u8);
+            if b & 32 != 0 && cur + 1 < end { note = data[cur]; ins = data[cur + 1]; cur += 2; }
+            if b & 64 != 0 && cur < end { cur += 1; }
+            if b & 128 != 0 && cur + 1 < end { cmd = data[cur]; info = data[cur + 1]; cur += 2; }
+            if ch < chans {
+                let n_s = s3m_note_to_name(note);
+                let i_s = if ins == 0 { "--".into() } else { format!("{:02X}", ins) };
+                let e_s = if cmd == 0 && info == 0 { "---".into() } else { format!("{:X}{:02X}", cmd & 0x0F, info) };
+                grid[row][ch] = format!("{} {} {}", n_s, i_s, e_s);
+            }
+        }
+        patterns.push(grid);
+    }
+    let mut timeline = Vec::new();
+    let mut cur_time = 0.0_f32;
+    for i in 0..ord_num {
+        if 96 + i >= data.len() { break; }
+        let pat = data[96 + i] as usize;
+        if pat == 255 { break; }
+        if pat == 254 { continue; }
+        let Some(grid) = patterns.get(pat) else { continue; };
+        for (r, cols) in grid.iter().enumerate() {
+            timeline.push((cur_time, pat, r, cols.clone()));
+            cur_time += speed * (2.5 / bpm);
+        }
+    }
+    Some(ModTrackerData { path: path.to_string(), instruments, timeline })
+}
+
+fn parse_it(data: &[u8], path: &str) -> Option<ModTrackerData> {
+    if data.len() < 192 || !data.starts_with(b"IMPM") { return None; }
+    let ord_num = u16::from_le_bytes(data[32..34].try_into().ok()?) as usize;
+    let ins_num = u16::from_le_bytes(data[36..38].try_into().ok()?) as usize;
+    let smp_num = u16::from_le_bytes(data[38..40].try_into().ok()?) as usize;
+    let pat_num = u16::from_le_bytes(data[40..42].try_into().ok()?) as usize;
+    let speed = (data[50] as f32).max(1.0);
+    let bpm = (data[51] as f32).max(32.0);
+    let ptr_base = 192 + ord_num;
+    let mut instruments = Vec::new();
+    let (item_cnt, item_base, name_off) = if ins_num > 0 {
+        (ins_num, ptr_base, 32)
+    } else {
+        (smp_num, ptr_base + ins_num * 4, 20)
+    };
+    for i in 0..item_cnt {
+        let off = item_base + i * 4;
+        if off + 4 > data.len() { break; }
+        let ptr = u32::from_le_bytes(data[off..off + 4].try_into().ok()?) as usize;
+        if ptr + name_off + 26 <= data.len() {
+            let raw = &data[ptr + name_off..ptr + name_off + 26];
+            let end = raw.iter().position(|&b| b == 0).unwrap_or(26);
+            let name = String::from_utf8_lossy(&raw[..end]).trim_end().to_string();
+            if !name.is_empty() { instruments.push(name); }
+        }
+    }
+    let pat_base = ptr_base + (ins_num + smp_num) * 4;
+    let mut max_ch = 4usize;
+    let mut patterns = Vec::with_capacity(pat_num);
+    for i in 0..pat_num {
+        let off = pat_base + i * 4;
+        if off + 4 > data.len() { patterns.push((0, Vec::new())); continue; }
+        let ptr = u32::from_le_bytes(data[off..off + 4].try_into().ok()?) as usize;
+        if ptr == 0 || ptr + 8 > data.len() { patterns.push((0, Vec::new())); continue; }
+        let plen = u16::from_le_bytes(data[ptr..ptr + 2].try_into().ok()?) as usize;
+        let rows = (u16::from_le_bytes(data[ptr + 2..ptr + 4].try_into().ok()?) as usize).clamp(1, 200);
+        let end = (ptr + 8 + plen).min(data.len());
+        let mut cur = ptr + 8;
+        let mut raw_rows = vec![Vec::new(); rows];
+        let mut last_mask = [0u8; 64];
+        let mut last_val = [(0u8, 0u8, 0u8, 0u8); 64];
+        let mut r = 0usize;
+        while r < rows && cur < end {
+            let b = data[cur]; cur += 1;
+            if b == 0 { r += 1; continue; }
+            let ch = ((b - 1) & 63) as usize;
+            if ch + 1 > max_ch { max_ch = ch + 1; }
+            let mask = if b & 128 != 0 {
+                if cur >= end { break; }
+                let m = data[cur]; cur += 1;
+                last_mask[ch] = m; m
+            } else { last_mask[ch] };
+            let (mut n, mut ins, mut fx, mut prm) = last_val[ch];
+            if mask & 1 != 0 && cur < end { n = data[cur]; cur += 1; }
+            if mask & 2 != 0 && cur < end { ins = data[cur]; cur += 1; }
+            if mask & 4 != 0 && cur < end { cur += 1; }
+            if mask & 8 != 0 && cur + 1 < end { fx = data[cur]; prm = data[cur + 1]; cur += 2; }
+            last_val[ch] = (n, ins, fx, prm);
+            let n_s = if n == 254 { "===".into() } else if n >= 120 { "---".into() } else { note_idx_to_name(n + 1) };
+            let i_s = if ins == 0 { "--".into() } else { format!("{:02X}", ins) };
+            let e_s = if fx == 0 && prm == 0 { "---".into() } else { format!("{:X}{:02X}", fx & 0x0F, prm) };
+            raw_rows[r].push((ch, format!("{} {} {}", n_s, i_s, e_s)));
+        }
+        patterns.push((rows, raw_rows));
+    }
+    let chans = max_ch.min(16);
+    let mut timeline = Vec::new();
+    let mut cur_time = 0.0_f32;
+    for i in 0..ord_num {
+        if 192 + i >= data.len() { break; }
+        let pat = data[192 + i] as usize;
+        if pat == 255 { break; }
+        if pat == 254 { continue; }
+        let Some((rows, raw_rows)) = patterns.get(pat) else { continue; };
+        for r in 0..*rows {
+            let mut cols = vec!["--- -- ---".to_string(); chans];
+            for (ch, cell) in &raw_rows[r] {
+                if *ch < chans { cols[*ch] = cell.clone(); }
+            }
+            timeline.push((cur_time, pat, r, cols));
+            cur_time += speed * (2.5 / bpm);
         }
     }
     Some(ModTrackerData { path: path.to_string(), instruments, timeline })
