@@ -16,6 +16,13 @@ A fast, lightweight, and modern media player for Linux built in **Rust** with **
 - **Dynamic Top Bar (`menu.rs`)**: Displays the currently playing media title with a 3D horizontal rotation animation.
 - **External Translation System (`lang.rs`)**: Dynamically loads `.lang` files from the `language/` folder.
 
+## 📚 Unified Library Management (`library.rs`)
+
+- **Virtual Mount Point (`Library`)**: Aggregates all your saved media directories from `~/.cache/sparkmpv/library.sav` into a single unified view inside the Explorer, persisting across restarts.
+- **Mount-Style Folder Manager**: Open the **Library** window from the top menu to browse `~`, mounted drives, or `Library`—toggle folders in or out with checkboxes, or remove saved roots with a single click (`X`).
+- **Instant Audio / Video Pre-Filters**: Toggle **Audio** and **Video** directly in the Library view to filter music formats (`MP3`, `FLAC`, `OGG`, `WAV`, `M4A`) or video containers (`MKV`, `MP4`, `WEBM`, `AVI`, `TS`, etc.) while automatically hiding empty folders.
+- **Scoped Navigation**: Keeps directory navigation strictly within your configured Library roots without leaking into temporary or system folders.
+
 ## ⌨ Keyboard Shortcuts
 
 | Key | Action |
