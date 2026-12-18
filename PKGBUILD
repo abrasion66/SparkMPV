@@ -18,21 +18,23 @@ if [ -n "$_variant" ]; then
     conflicts=('sparkmpv')
 fi
 
+prepare() {
+    mkdir -p "$srcdir/app"
+    cp -r "$startdir/Cargo.toml" "$startdir/Cargo.lock" "$startdir/src" "$startdir/assets" "$srcdir/app/"
+    [ -d "$startdir/language" ] && cp -r "$startdir/language" "$srcdir/app/" || true
+}
+
 build() {
-    cd "$startdir"
+    cd "$srcdir/app"
     if [ -n "$_variant" ]; then
         export RUSTFLAGS="${RUSTFLAGS} -C target-cpu=x86-64-v3"
-        cargo build --release --locked --target-dir target/v3
-    else
-        cargo build --release --locked
     fi
+    cargo build --release --locked
 }
 
 package() {
-    cd "$startdir"
-    local bin_dir="target/release"
-    [ -n "$_variant" ] && bin_dir="target/v3/release"
-    install -Dm755 "$bin_dir/sparkmpv" "$pkgdir/usr/bin/sparkmpv"
+    cd "$srcdir/app"
+    install -Dm755 "target/release/sparkmpv" "$pkgdir/usr/bin/sparkmpv"
     install -Dm644 "assets/sparkmpv.desktop" "$pkgdir/usr/share/applications/sparkmpv.desktop"
     install -Dm644 "assets/sparkmpv.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/sparkmpv.svg"
     if [ -d "language" ]; then
