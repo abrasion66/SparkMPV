@@ -3,3 +3,6 @@ target/
 *.orig
 .DS_Store
 timestamps.sav
+# Arch Linux makepkg artifacts
+*.pkg.tar.*
+/pkg/
