@@ -1,6 +1,6 @@
 use crate::lang::LangManager;
 use crate::{
-    accent_cyan, accent_green, accent_orange, accent_purple, bg_card, border_inactive, text_main,
+    accent_cyan, accent_green, accent_orange, accent_purple, accent_red, bg_card, border_inactive, text_main,
     text_muted,
 };
 use eframe::egui::{self, CornerRadius, CursorIcon, RichText, Stroke, Vec2};
@@ -24,6 +24,7 @@ enum ActiveTab {
     Subtitles,
     Audio,
     Chapters,
+    Output,
 }
 
 pub struct OtherPane {
@@ -41,6 +42,7 @@ pub struct OtherPane {
     video_details: String,
     audio_codec: String,
     audio_channels: String,
+    hwdec_mode: String,
 }
 
 impl OtherPane {
@@ -60,6 +62,7 @@ impl OtherPane {
             video_details: String::new(),
             audio_codec: "-".into(),
             audio_channels: String::new(),
+            hwdec_mode: "auto-copy".into(),
         }
     }
 
@@ -349,6 +352,12 @@ impl OtherPane {
         self.selected_sub_id = mpv.get_property("sid").unwrap_or(0);
         self.selected_audio_id = mpv.get_property("aid").unwrap_or(0);
         self.current_chapter = mpv.get_property("chapter").unwrap_or(-1);
+        if let Ok(hw) = mpv.get_property::<String>("hwdec") {
+            let trimmed = hw.trim();
+            if !trimmed.is_empty() {
+                self.hwdec_mode = trimmed.to_string();
+            }
+        }
     }
 
     fn set_subtitle(&mut self, mpv: &Mpv, id: i64) {
@@ -531,6 +540,17 @@ impl OtherPane {
                                 &audio_display,
                                 accent_cyan(),
                             );
+                    let active_hw = mpv
+                        .get_property::<String>("hwdec-current")
+                        .ok()
+                        .filter(|s| !s.is_empty() && s != "no")
+                        .unwrap_or_else(|| self.hwdec_mode.clone());
+                    Self::draw_meta_badge(
+                        ui,
+                        "GPU",
+                        &active_hw.to_uppercase(),
+                        accent_green(),
+                    );
                         }
 
                     });
@@ -611,6 +631,29 @@ impl OtherPane {
                             {
                                 self.active_tab = ActiveTab::Chapters;
                             }
+                    let out_active = self.active_tab == ActiveTab::Output;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("GPU").size(11.0).strong().color(
+                                    if out_active {
+                                        bg_card()
+                                    } else {
+                                        accent_orange()
+                                    },
+                                ),
+                            )
+                            .fill(if out_active {
+                                accent_orange()
+                            } else {
+                                bg_card()
+                            }),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.active_tab = ActiveTab::Output;
+                    }
                         });
 
                         ui.add_space(4.0);
@@ -707,6 +750,50 @@ impl OtherPane {
                                         self.set_chapter(mpv, idx);
                                     }
                                 }
+                    ActiveTab::Output => {
+                        let real_hw = mpv
+                            .get_property::<String>("hwdec-current")
+                            .unwrap_or_else(|_| "no".into());
+                        let wanted = self.hwdec_mode.as_str();
+                        let (status_txt, status_col) = if wanted == "no" {
+                            ("Active: Software (CPU)".to_string(), accent_green())
+                        } else if !real_hw.is_empty() && real_hw != "no" {
+                            (format!("Active: {} ({})", real_hw.to_uppercase(), wanted), accent_green())
+                        } else {
+                            (format!("Unavailable: {} -> Fallback CPU", wanted), accent_red())
+                        };
+                        ui.label(
+                            RichText::new(status_txt)
+                                .size(11.0)
+                                .strong()
+                                .color(status_col)
+                                .monospace(),
+                        );
+                        ui.add_space(4.0);
+                        let modes = [
+                            ("auto-copy", "AUTO", "Auto Hardware Copy (Recommended)"),
+                            ("vaapi-copy", "VAAPI", "Intel / AMD VA-API"),
+                            ("nvdec-copy", "NVDEC", "NVIDIA Hardware Decoder"),
+                            ("vulkan-copy", "VULKAN", "Vulkan Video Decode"),
+                            ("vdpau-copy", "VDPAU", "Legacy NVIDIA / Mesa VDPAU"),
+                            ("no", "CPU", "Software Decoding (No GPU)"),
+                        ];
+                        for (val, tag, desc) in modes {
+                            let is_sel = self.hwdec_mode == val;
+                            if Self::draw_track_row(
+                                ui,
+                                is_sel,
+                                accent_orange(),
+                                Some(tag),
+                                desc,
+                                Some(val),
+                            ) {
+                                self.hwdec_mode = val.to_string();
+                                let _ = mpv.set_property("hwdec", val);
+                            }
+                            ui.add_space(2.0);
+                        }
+                    }
                             });
                     }
                 });

@@ -488,11 +488,18 @@ impl PlayerPane {
             let shadow = Color32::from_rgba_unmultiplied(0, 0, 0, alpha);
 
             clipped.text(
-                Pos2::new(left_x + 1.5, y + 1.5),
+                Pos2::new(left_x + 2.0, y + 2.0),
                 egui::Align2::LEFT_CENTER,
                 label,
                 font.clone(),
                 shadow,
+            );
+            clipped.text(
+                Pos2::new(left_x + 0.8, y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                font.clone(),
+                col,
             );
             clipped.text(
                 Pos2::new(left_x, y),
@@ -520,8 +527,8 @@ impl PlayerPane {
     }
 
     
-    pub fn ui(&mut self, ui: &mut egui::Ui, is_playing: bool) {
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+    pub fn ui(&mut self, ui: &mut egui::Ui, is_playing: bool) -> bool {
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click());
         if ui.ctx().input(|i| i.focused) && response.hovered() {
             if !ui.ctx().egui_wants_keyboard_input() {
                 ui.ctx().input(|i| {
@@ -544,6 +551,7 @@ impl PlayerPane {
         } else {
             self.paint_mire(ui.ctx(), ui.painter(), rect);
         }
+        response.double_clicked()
     }
 
     fn adjust_volume(&self, delta: f64) {

@@ -648,6 +648,7 @@ impl eframe::App for SparkPlayerApp {
                 .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(0.0))
                 .show(ui, |ui| {
                     let screen_rect = ui.max_rect();
+                let video_resp = ui.allocate_rect(screen_rect, egui::Sense::click());
                     if is_playing {
                         self.player.paint_playback(ui.ctx(), ui.painter(), screen_rect);
                     } else {
@@ -703,9 +704,9 @@ impl eframe::App for SparkPlayerApp {
                     if toggle_pl {
                         self.pl_overlay.visible = !self.pl_overlay.visible;
                     }
-                    if exit_fs {
-                        self.fullscreen.set_mode(ui.ctx(), ViewMode::Normal);
-                    }
+                    if exit_fs || video_resp.double_clicked() {
+                    self.fullscreen.set_mode(ui.ctx(), ViewMode::Normal);
+                }
                 });
             return;
         }
@@ -847,9 +848,9 @@ impl eframe::App for SparkPlayerApp {
                                     ui.allocate_ui(
                                         Vec2::new(ui.available_width(), video_h),
                                         |ui| {
-                                            if !self.fs_overlay.active {
-                                                self.player.ui(ui, is_playing);
-                                            }
+                                            if !self.fs_overlay.active && self.player.ui(ui, is_playing) {
+                                    self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
+                                }
                                         },
                                     );
 
