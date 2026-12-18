@@ -14,9 +14,9 @@ A fast, lightweight, and modern media player for Linux built in **Rust** with **
 - **Modular 4-Pane Interface**:
   1. **File Explorer & Virtual Library (`explorer.rs`, `library.rs` & `search.rs`)**: Quick access to mounted Linux volumes (`/proc/mounts`) and a unified **Library** virtual mount (`library.sav`) with **Audio / Video** toggle filters, keyboard navigation with position memory, inline renaming, safe deletion, and drag-and-drop.
   2. **Async Recursive Search (`search.rs`)**: Non-blocking search across directories or the entire Library supporting `+include`, `-exclude`, and wildcards (`*`, `?`), with a live countdown indicator for large drives.
-  3. **Smart Playlist (`playlist.rs`)**: Direct or folder-based queuing, sorting, saved playback timestamps, and a **+ Similar** button to automatically detect and queue episodes from the same series or franchise.
-  4. **Video Player (`player.rs` & `fullscreen*.rs`)**: Expanded window mode, fullscreen (`f`), and immersive fullscreen with overlay controls and playlist (`Ctrl + F`).
-  5. **Tracks, Subtitles & Real-Time VU Meter (`other.rs` & `vu_meter.rs`)**: Audio track, subtitle, and chapter selection paired with a real-time audio analyzer (**Spectrum** & **Waveform** via PipeWire/PulseAudio PCM capture).
+  3. **Smart Playlist (`playlist.rs`)**: Direct or folder-based queuing, sorting, saved playback timestamps, session-wide **`Ctrl+Z`** undo for removals, and a **+ Similar** button to automatically detect and queue episodes from the same series or franchise.
+  4. **Video Player (`player.rs` & `fullscreen*.rs`)**: Double-click fullscreen toggle, live GPU `hwdec` selector, **MOD/XM/S3M/IT** tracker visualizer with BPM-synced 3D dot tunnel, rotating CD disc with embedded album art (`ffmpeg`), expanded window mode (`f`), and immersive fullscreen with overlay controls and playlist (`Ctrl + F`).
+  5. **Tracks, Subtitles & Real-Time VU Meter (`other.rs` & `vu_meter.rs`)**: Audio track, subtitle, and chapter selection paired with a real-time audio analyzer (**Spectrum**, **Waveform**, and **Tuner** via PipeWire/PulseAudio PCM capture).
 - **Dynamic Top Bar (`menu.rs`)**: Displays the currently playing media title with a 3D horizontal rotation animation.
 - **External Translation System (`lang.rs`)**: Dynamically loads `.lang` files from the `language/` folder.
 
@@ -39,6 +39,8 @@ A fast, lightweight, and modern media player for Linux built in **Rust** with **
 | **Enter** | Open folder or start playback |
 | **S** | Open recursive search in Explorer (`+include -exclude`, `*`, `?`) |
 | **Delete** | Delete selected items in Explorer or Playlist |
+| **Ctrl + Z** | Undo last playlist removal (session-wide) |
+| **Double Click (Player)** | Toggle Fullscreen |
 | **Right Click** | Context menu (Rename / Delete) |
 | **q** | Quit application |
 
@@ -46,20 +48,20 @@ A fast, lightweight, and modern media player for Linux built in **Rust** with **
 
 ### System Dependencies
 
-Make sure **Rust (`cargo`)**, **libmpv** development libraries, and **`parec`** (provided by `pipewire-pulse` or `pulseaudio-utils`) for the real-time VU meter are installed:
+Make sure **Rust (`cargo`)**, **libmpv** development libraries, **`parec`** (provided by `pipewire-pulse` or `pulseaudio-utils`) for the real-time VU meter, and optionally **`ffmpeg`** (for embedded album art extraction) are installed:
 
 ```bash
 # Arch Linux / Manjaro
-sudo pacman -S rust mpv pipewire-pulse
+sudo pacman -S rust mpv pipewire-pulse ffmpeg
 
 # Ubuntu / Debian
-sudo apt install cargo libmpv-dev pulseaudio-utils
+sudo apt install cargo libmpv-dev pulseaudio-utils ffmpeg
 ```
 
 ### Build and Run SparkMPV
 
 ```bash
-git clone https://github.com
+git clone https://github.com/abrasion66/SparkMPV.git
 cd SparkMPV
 cargo run --release
 ```

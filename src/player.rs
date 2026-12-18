@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex};
 type GetProcAddrArc = Arc<dyn for<'a> Fn(&'a CStr) -> *const c_void + Send + Sync>;
 
 /// Wrapper propriétaire qui garantit que RenderContext est libéré AVANT Mpv
+/// (en Rust, les champs sont droppés dans l'ordre de déclaration).
 struct OwnedRenderContext {
-    _mpv: Arc<Mpv>,
     ctx: RenderContext<'static>,
+    _mpv: Arc<Mpv>,
     fbo: Option<eframe::glow::NativeFramebuffer>,
     tex: Option<eframe::glow::NativeTexture>,
     fbo_size: (i32, i32),
@@ -53,7 +54,7 @@ impl PlayerPane {
                         ctx: gpa,
                     }),
                 ])
-                .expect("Impossible d'initialiser le contexte OpenGL de libmpv");
+                .expect("Failed to initialize libmpv OpenGL context");
 
             mpv_gl.set_update_callback(move || {
                 ctx_egui.request_repaint();
@@ -256,6 +257,7 @@ impl PlayerPane {
     }
 
     pub fn paint_dot_tunnel(&self, painter: &egui::Painter, rect: Rect, t: f32) {
+        let painter = painter.with_clip_rect(rect);
         painter.rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
         let cyan = crate::accent_cyan();
         let purple = crate::accent_purple();
@@ -320,6 +322,7 @@ impl PlayerPane {
     }
 
     pub fn paint_shaded_cube(&self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
+        let painter = painter.with_clip_rect(rect);
         let paused = self.is_paused || self.mpv.get_property::<bool>("pause").unwrap_or(false) || self.mpv.get_property::<bool>("core-idle").unwrap_or(false);
         let t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
         let (ax, ay, az) = (t * 0.75, t * 1.15, t * 0.45);
@@ -659,9 +662,15 @@ impl PlayerPane {
                     .args(["-y", "-i", &path_bg, "-an", "-vcodec", "png", "-frames:v", "1", "-f", "image2pipe", "-"])
                     .output();
                 if let Ok(o) = out && o.status.success() && let Ok(img) = image::load_from_memory(&o.stdout) {
-                    let dim = img.width().min(img.height()).clamp(64, 512);
-                    let cropped = img.crop_imm((img.width() - dim) / 2, (img.height() - dim) / 2, dim, dim).to_rgba8();
-                    let mut rgba = cropped.into_raw();
+                    let side = img.width().min(img.height());
+                    let square = img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side);
+                    let dim = side.clamp(64, 512);
+                    let scaled = if side == dim {
+                        square.to_rgba8()
+                    } else {
+                        square.resize_exact(dim, dim, image::imageops::FilterType::Triangle).to_rgba8()
+                    };
+                    let mut rgba = scaled.into_raw();
                     let half = (dim as f32) * 0.5;
                     for y in 0..dim {
                         for x in 0..dim {
@@ -739,16 +748,18 @@ impl PlayerPane {
             let split_y = rect.top() + rect.height() * (2.0 / 3.0);
             let top_rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, split_y));
             let bot_rect = Rect::from_min_max(Pos2::new(rect.min.x, split_y + 2.0), rect.max);
+            let top_painter = painter.with_clip_rect(top_rect);
+            let bot_painter = painter.with_clip_rect(bot_rect);
             let t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
-            self.paint_dot_tunnel(painter, top_rect, t);
+            self.paint_dot_tunnel(&top_painter, top_rect, t);
             if (t * 0.95).sin() >= 0.0 {
-                self.paint_instrument_credits(painter, top_rect, t);
-                self.paint_shaded_cube(ctx, painter, top_rect);
+                self.paint_instrument_credits(&top_painter, top_rect, t);
+                self.paint_shaded_cube(ctx, &top_painter, top_rect);
             } else {
-                self.paint_shaded_cube(ctx, painter, top_rect);
-                self.paint_instrument_credits(painter, top_rect, t);
+                self.paint_shaded_cube(ctx, &top_painter, top_rect);
+                self.paint_instrument_credits(&top_painter, top_rect, t);
             }
-            self.paint_tracker_sheet(painter, bot_rect);
+            self.paint_tracker_sheet(&bot_painter, bot_rect);
             self.paint_crt_overlay(painter, rect);
         } else if self.is_audio_playing() {
             self.paint_spinning_cd(ctx, painter, rect);
@@ -854,6 +865,7 @@ fn parse_mod_patterns(path: &str) -> Option<ModTrackerData> {
             let mut cols = Vec::with_capacity(chans);
             for ch in 0..chans {
                 let o = base + (row * chans + ch) * 4;
+                if o + 4 > data.len() { break; }
                 let (b0, b1, b2, b3) = (data[o], data[o + 1], data[o + 2], data[o + 3]);
                 let smp = (b0 & 0xF0) | (b2 >> 4);
                 let period = (((b0 & 0x0F) as u16) << 8) | (b1 as u16);
@@ -924,8 +936,8 @@ fn parse_xm(data: &[u8], path: &str) -> Option<ModTrackerData> {
         let ph_len = u32::from_le_bytes(data[pos..pos + 4].try_into().ok()?) as usize;
         let rows = u16::from_le_bytes(data[pos + 5..pos + 7].try_into().ok()?) as usize;
         let p_sz = u16::from_le_bytes(data[pos + 7..pos + 9].try_into().ok()?) as usize;
-        let p_start = pos + ph_len;
-        let p_end = (p_start + p_sz).min(data.len());
+        let Some(p_start) = pos.checked_add(ph_len) else { break; };
+        let p_end = p_start.saturating_add(p_sz).min(data.len());
         let mut grid = vec![vec!["--- -- ---".to_string(); chans]; rows];
         let mut cur = p_start;
         for r in 0..rows {
@@ -945,6 +957,8 @@ fn parse_xm(data: &[u8], path: &str) -> Option<ModTrackerData> {
                     if cur + 3 < p_end {
                         ins = data[cur]; fx = data[cur + 2]; param = data[cur + 3];
                         cur += 4;
+                    } else {
+                        break;
                     }
                 }
                 let n_s = if note == 97 { "===".into() } else { note_idx_to_name(note) };
@@ -965,11 +979,13 @@ fn parse_xm(data: &[u8], path: &str) -> Option<ModTrackerData> {
         let name = String::from_utf8_lossy(&raw[..end]).trim_end().to_string();
         if !name.is_empty() { instruments.push(name); }
         let smp_cnt = u16::from_le_bytes(data[pos + 27..pos + 29].try_into().ok()?) as usize;
-        pos += ih_sz;
+        let Some(next_pos) = pos.checked_add(ih_sz) else { break; };
+        pos = next_pos;
         for _ in 0..smp_cnt {
             if pos + 40 > data.len() { break; }
             let slen = u32::from_le_bytes(data[pos..pos + 4].try_into().ok()?) as usize;
-            pos += 40 + slen;
+            let Some(after_smp) = pos.checked_add(40).and_then(|v| v.checked_add(slen)) else { break; };
+            pos = after_smp;
         }
     }
     let mut timeline = Vec::new();

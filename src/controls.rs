@@ -278,7 +278,7 @@ impl ControlsPane {
             if ui
                 .add_sized([20.0, 22.0], btn_plus)
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Vitesse +0.1")
+                .on_hover_text("Speed +0.1")
                 .clicked()
             {
                 let next = ((display_speed + 0.1).clamp(0.1, 4.0) * 10.0).round() / 10.0;
@@ -302,7 +302,7 @@ impl ControlsPane {
             if ui
                 .add_sized([38.0, 22.0], btn_reset)
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Réinitialiser la vitesse (1.0x)")
+                .on_hover_text("Reset speed (1.0x)")
                 .clicked()
             {
                 let _ = mpv.set_property("speed", 1.0_f64);
@@ -316,7 +316,7 @@ impl ControlsPane {
             if ui
                 .add_sized([20.0, 22.0], btn_minus)
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Vitesse -0.1")
+                .on_hover_text("Speed -0.1")
                 .clicked()
             {
                 let next = ((display_speed - 0.1).clamp(0.1, 4.0) * 10.0).round() / 10.0;

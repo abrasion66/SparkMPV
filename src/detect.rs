@@ -6,8 +6,16 @@ use std::path::Path;
 /// son vrai format multimédia indépendamment de son extension.
 pub fn detect_media_format(path: &Path) -> Option<&'static str> {
     let mut file = File::open(path).ok()?;
-    let mut buf = [0u8; 64];
-    let n = file.read(&mut buf).ok()?;
+    let mut buf = [0u8; 1084];
+    let mut n = 0;
+    while n < buf.len() {
+        match file.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(read) => n += read,
+            Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
     if n < 4 {
         return None;
     }
@@ -15,7 +23,7 @@ pub fn detect_media_format(path: &Path) -> Option<&'static str> {
 
     // 1. Matroska / WebM (EBML : 1A 45 DF A3)
     if h.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
-        if find_subslice(h, b"webm") {
+        if find_subslice(&h[..n.min(64)], b"webm") {
             return Some("WEBM");
         }
         return Some("MKV");

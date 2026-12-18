@@ -5,12 +5,13 @@ pkgver=0.2.0_alpha
 pkgrel=1
 pkgdesc="Fast, lightweight, keyboard-driven media player for Linux built with Rust, egui, and libmpv"
 arch=('x86_64')
-url="https://github.com"
+url="https://github.com/abrasion66/SparkMPV"
 license=('MIT')
 depends=('mpv' 'libgl' 'libxkbcommon')
 optdepends=(
     'pipewire-pulse: real-time audio VU meter capture'
     'pulseaudio-utils: alternative audio VU meter capture'
+    'ffmpeg: embedded album art extraction for spinning CD view'
 )
 makedepends=('cargo')
 if [ -n "$_variant" ]; then

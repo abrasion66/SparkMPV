@@ -745,17 +745,17 @@ Supports +include, -exclude, and * / ? wildcards")
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!(
-                                "Supprimer {} élément(s) ?",
+                                "Delete {} item(s)?",
                                 self.confirm_del.len()
                             ))
                             .size(11.0)
                             .color(accent_red())
                             .strong(),
                         );
-                        if ui.button("Oui").clicked() {
+                        if ui.button("Yes").clicked() {
                             self.exec_delete();
                         }
-                        if ui.button("Non").clicked() {
+                        if ui.button("No").clicked() {
                             self.confirm_del.clear();
                         }
                     });
@@ -859,14 +859,14 @@ Supports +include, -exclude, and * / ? wildcards")
                                     if !self.selected_indices.contains(&i) {
                                         self.select_single(i);
                                     }
-                                    if ui.button("Renommer").clicked() {
+                                    if ui.button("Rename").clicked() {
                                         self.renaming_path = Some(entry_path.clone());
                                         self.rename_buf = entry_name.clone();
                                         self.rename_focus = true;
                                         ui.close();
                                     }
                                     if ui
-                                        .button(RichText::new("Supprimer").color(accent_red()))
+                                        .button(RichText::new("Delete").color(accent_red()))
                                         .clicked()
                                     {
                                         self.confirm_del = self

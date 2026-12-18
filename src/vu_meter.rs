@@ -7,6 +7,7 @@ use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Pos2, Rect, RichText
 use libmpv2::Mpv;
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 struct AudioCapture {
@@ -15,7 +16,7 @@ struct AudioCapture {
     pitch_hz: f32,
 }
 
-fn spawn_audio_thread() -> Arc<Mutex<AudioCapture>> {
+fn spawn_audio_thread(stop: Arc<AtomicBool>) -> Arc<Mutex<AudioCapture>> {
     let state = Arc::new(Mutex::new(AudioCapture {
         samples: vec![0.0; 256],
         bands: [0.0; NUM_BARS],
@@ -38,15 +39,15 @@ fn spawn_audio_thread() -> Arc<Mutex<AudioCapture>> {
             return;
         };
         let Some(mut out) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
             return;
         };
         let mut buf = [0u8; 512];
         let mut ring = vec![0.0_f32; 256];
-        while out.read_exact(&mut buf).is_ok() {
-            for chunk in buf.as_chunks::<2>().0 {
-                let s = i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0;
-                ring.remove(0);
-                ring.push(s);
+        while !stop.load(Ordering::Relaxed) && out.read_exact(&mut buf).is_ok() {
+            for (dst, chunk) in ring.iter_mut().zip(buf.as_chunks::<2>().0) {
+                *dst = i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0;
             }
             let rms = (ring.iter().map(|x| x * x).sum::<f32>() / 256.0).sqrt();
             let mut bands = [0.0_f32; NUM_BARS];
@@ -96,6 +97,8 @@ fn spawn_audio_thread() -> Arc<Mutex<AudioCapture>> {
                 g.pitch_hz = pitch;
             }
         }
+        let _ = child.kill();
+        let _ = child.wait();
     });
     state
 }
@@ -113,7 +116,7 @@ impl VuMeterMode {
     pub fn label(self) -> &'static str {
         match self {
             VuMeterMode::Spectrum => "Spectrum",
-            VuMeterMode::Onde => "Onde",
+            VuMeterMode::Onde => "Waveform",
             VuMeterMode::Tuner => "Tuner",
         }
     }
@@ -129,17 +132,27 @@ pub struct VuMeter {
     hold: [f32; NUM_BARS],
     pitch_hz: f32,
     audio: Arc<Mutex<AudioCapture>>,
+    stop_flag: Arc<AtomicBool>,
+}
+
+impl Drop for VuMeter {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+    }
 }
 
 impl VuMeter {
     pub fn new() -> Self {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let audio = spawn_audio_thread(Arc::clone(&stop_flag));
         Self {
             mode: VuMeterMode::Spectrum,
             bars: [0.0; NUM_BARS],
             peaks: [0.0; NUM_BARS],
             hold: [0.0; NUM_BARS],
             pitch_hz: 0.0,
-            audio: spawn_audio_thread(),
+            audio,
+            stop_flag,
         }
     }
 
@@ -255,7 +268,7 @@ impl VuMeter {
         p.rect_filled(rect, CornerRadius::same(4), bg_dark().linear_multiply(0.88));
         let c = rect.center();
         if self.pitch_hz < 32.0 || self.pitch_hz > 2000.0 {
-            p.text(c, egui::Align2::CENTER_CENTER, "-- Hz  •  EN ATTENTE DE SIGNAL --", egui::FontId::monospace(11.0), Color32::from_rgb(110, 120, 150));
+            p.text(c, egui::Align2::CENTER_CENTER, "-- Hz  •  WAITING FOR SIGNAL --", egui::FontId::monospace(11.0), Color32::from_rgb(110, 120, 150));
             return;
         }
         let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
