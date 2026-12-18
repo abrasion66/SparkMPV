@@ -22,15 +22,17 @@ pub enum TransportIcon {
     Stop,
     Next,
     Fullscreen,
+    Speaker { muted: bool },
 }
 
 pub struct ControlsPane {
     pub volume: f64,
+    pub prev_volume: f64,
 }
 
 impl ControlsPane {
     pub fn new() -> Self {
-        Self { volume: 80.0 }
+        Self { volume: 80.0, prev_volume: 80.0 }
     }
 
     pub fn format_time(seconds: f64) -> String {
@@ -154,6 +156,31 @@ impl ControlsPane {
                 painter.line_segment([Pos2::new(x0, y1), Pos2::new(x0 + arm, y1)], s);
                 painter.line_segment([Pos2::new(x1 - arm, y1), Pos2::new(x1, y1)], s);
                 painter.line_segment([Pos2::new(x1, y1), Pos2::new(x1, y1 - arm)], s);
+            }
+            TransportIcon::Speaker { muted } => {
+                let body = Rect::from_center_size(Pos2::new(c.x - r * 0.55, c.y), Vec2::new(r * 0.55, r * 0.85));
+                painter.rect_filled(body, CornerRadius::same(1), fg_color);
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(c.x - r * 0.35, c.y - r * 0.42),
+                        Pos2::new(c.x + r * 0.25, c.y - r * 0.95),
+                        Pos2::new(c.x + r * 0.25, c.y + r * 0.95),
+                        Pos2::new(c.x - r * 0.35, c.y + r * 0.42),
+                    ],
+                    fg_color,
+                    Stroke::NONE,
+                ));
+                let st = Stroke::new(1.5, fg_color);
+                if muted {
+                    let x0 = c.x + r * 0.45;
+                    let x1 = c.x + r * 1.05;
+                    let dy = r * 0.35;
+                    painter.line_segment([Pos2::new(x0, c.y - dy), Pos2::new(x1, c.y + dy)], st);
+                    painter.line_segment([Pos2::new(x0, c.y + dy), Pos2::new(x1, c.y - dy)], st);
+                } else {
+                    painter.line_segment([Pos2::new(c.x + r * 0.55, c.y - r * 0.4), Pos2::new(c.x + r * 0.55, c.y + r * 0.4)], st);
+                    painter.line_segment([Pos2::new(c.x + r * 0.9, c.y - r * 0.75), Pos2::new(c.x + r * 0.9, c.y + r * 0.75)], st);
+                }
             }
         }
 
@@ -406,24 +433,65 @@ impl ControlsPane {
 
                         // Volume compact à droite
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.style_mut().spacing.slider_width = 75.0;
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut self.volume, 0.0..=100.0)
-                                        .show_value(false),
-                                )
-                                .changed()
+                            let vol_w = 75.0;
+                            let vol_h = 18.0;
+                            let (v_rect, v_resp) = ui.allocate_exact_size(Vec2::new(vol_w, vol_h), egui::Sense::click_and_drag());
+                            if v_resp.hovered() {
+                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                            }
+                            let v_track = Rect::from_center_size(v_rect.center(), Vec2::new(v_rect.width(), 6.0));
+                            let v_painter = ui.painter();
+                            v_painter.rect_filled(v_track, CornerRadius::same(3), bg_dark());
+                            v_painter.rect_stroke(
+                                v_track,
+                                CornerRadius::same(3),
+                                Stroke::new(1.0, Color32::from_rgb(56, 61, 84)),
+                                egui::StrokeKind::Inside,
+                            );
+                            let v_ratio = (self.volume / 100.0).clamp(0.0, 1.0) as f32;
+                            let v_fill_w = v_track.width() * v_ratio;
+                            if v_fill_w > 0.5 {
+                                let v_fill_col = if is_playing { accent_cyan() } else { accent_purple() };
+                                v_painter.rect_filled(
+                                    Rect::from_min_size(v_track.min, Vec2::new(v_fill_w, 6.0)),
+                                    CornerRadius::same(3),
+                                    v_fill_col,
+                                );
+                            }
+                            let v_knob = Pos2::new(v_track.left() + v_fill_w, v_rect.center().y);
+                            let v_radius = if v_resp.hovered() || v_resp.dragged() { 6.5 } else { 5.2 };
+                            v_painter.circle_filled(v_knob, v_radius, text_main());
+                            v_painter.circle_stroke(v_knob, v_radius, Stroke::new(1.5, accent_purple()));
+                            if (v_resp.clicked() || v_resp.dragged())
+                                && let Some(ptr) = v_resp.interact_pointer_pos()
                             {
+                                let t = ((ptr.x - v_track.left()) / v_track.width()).clamp(0.0, 1.0) as f64;
+                                self.volume = (t * 100.0).round();
+                                if self.volume > 0.0 {
+                                    self.prev_volume = self.volume;
+                                    let _ = mpv.set_property("mute", false);
+                                }
                                 let _ = mpv.set_property("volume", self.volume);
                             }
-                            let vol_lbl = if self.volume == 0.0 { "MUTE" } else { "VOL" };
-                            ui.label(
-                                RichText::new(vol_lbl)
-                                    .size(9.5)
-                                    .strong()
-                                    .color(accent_cyan())
-                                    .monospace(),
-                            );
+                            let is_muted = self.volume <= 0.01;
+                            let spk_col = if is_muted { accent_red() } else { accent_cyan() };
+                            if Self::draw_transport_button(
+                                ui,
+                                Vec2::new(26.0, 22.0),
+                                TransportIcon::Speaker { muted: is_muted },
+                                btn_bg,
+                                spk_col,
+                            ) {
+                                if is_muted {
+                                    self.volume = if self.prev_volume > 1.0 { self.prev_volume } else { 80.0 };
+                                    let _ = mpv.set_property("mute", false);
+                                } else {
+                                    self.prev_volume = self.volume;
+                                    self.volume = 0.0;
+                                    let _ = mpv.set_property("mute", true);
+                                }
+                                let _ = mpv.set_property("volume", self.volume);
+                            }
                             ui.add_space(6.0);
                             Self::draw_speed_control(ui, mpv, btn_bg);
                         });

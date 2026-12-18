@@ -148,11 +148,7 @@ impl PlaylistPane {
             dropped_here = true;
         }
 
-        let title = format!(
-            "1. {} ({})",
-            lang.t("Playlist (p)").to_uppercase(),
-            self.items.len()
-        );
+        let title = "Playlist".to_string();
 
         let is_selected = is_focused || drag_hover;
         let border_color = if is_selected {

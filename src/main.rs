@@ -384,9 +384,17 @@ impl SparkPlayerApp {
     }
 
     fn save_current_timestamp(&mut self) {
-        if let Some(idx) = self.playlist.current_index
-            && let Some(path) = self.playlist.items.get(idx).cloned()
-        {
+        let active_path = if let Some(idx) = self.playlist.current_index {
+            self.playlist.items.get(idx).cloned()
+        } else {
+            let raw = self.mpv.get_property::<String>("path").unwrap_or_default();
+            if raw.is_empty() {
+                None
+            } else {
+                Some(detect::resolve_real_path(std::path::Path::new(&raw)))
+            }
+        };
+        if let Some(path) = active_path {
             let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
             let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
             if dur > 0.0 && pos > 1.0 {
@@ -502,7 +510,9 @@ impl SparkPlayerApp {
     fn sync_playback_state(&mut self) {
         if let Some(seek_target) = self.pending_seek {
             let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
-            if dur > 0.0 {
+            let cur_pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+            let seeking = self.mpv.get_property::<bool>("seeking").unwrap_or(false);
+            if dur > 0.0 && !seeking && cur_pos < 1.5 {
                 let _ = self
                     .mpv
                     .command("seek", &[&seek_target.to_string(), "absolute"]);
