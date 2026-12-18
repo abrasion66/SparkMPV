@@ -6,3 +6,5 @@ timestamps.sav
 # Arch Linux makepkg artifacts
 *.pkg.tar.*
 /pkg/
+*.tar.gz
+*.pkg.tar.zst
