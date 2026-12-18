@@ -1,45 +1,41 @@
 # ⚡ SparkMPV
 
-Un lecteur multimédia rapide, léger et moderne pour Linux développé en **Rust** avec **egui / eframe** et **libmpv2** (accélération matérielle GPU).
+A fast, lightweight, and modern media player for Linux built in **Rust** with **egui / eframe** and **libmpv2** (GPU hardware acceleration).
 
-> 💡 **SparkMPV** est fortement inspiré de **SparkPlayer**, dont il reprend l'esprit d'ergonomie rapide, modulaire et orientée clavier.
+💡 **SparkMPV** is heavily inspired by **SparkPlayer**, embracing its fast, modular, and keyboard-driven workflow.
 
----
+## ✨ Key Features
 
-## ✨ Fonctionnalités principales
+- **Native GPU Video Rendering (`libmpv2` + OpenGL)**: Smooth playback with hardware acceleration (`auto-safe`) and a custom test pattern when stopped or paused.
+- **Modular 4-Pane Interface**:
+  1. **File Explorer & Virtual Library (`explorer.rs`, `library.rs` & `search.rs`)**: Quick access to mounted Linux volumes (`/proc/mounts`) and a unified **Library** virtual mount (`library.sav`) with **Audio / Video** toggle filters, keyboard navigation with position memory, inline renaming, safe deletion, and drag-and-drop.
+  2. **Async Recursive Search (`search.rs`)**: Non-blocking search across directories or the entire Library supporting `+include`, `-exclude`, and wildcards (`*`, `?`), with a live countdown indicator for large drives.
+  3. **Smart Playlist (`playlist.rs`)**: Direct or folder-based queuing, sorting, saved playback timestamps, and a **+ Similar** button to automatically detect and queue episodes from the same series or franchise.
+  4. **Video Player (`player.rs` & `fullscreen*.rs`)**: Expanded window mode, fullscreen (`f`), and immersive fullscreen with overlay controls and playlist (`Ctrl + F`).
+  5. **Tracks, Subtitles & Real-Time VU Meter (`other.rs` & `vu_meter.rs`)**: Audio track, subtitle, and chapter selection paired with a real-time audio analyzer (**Spectrum** & **Waveform** via PipeWire/PulseAudio PCM capture).
+- **Dynamic Top Bar (`menu.rs`)**: Displays the currently playing media title with a 3D horizontal rotation animation.
+- **External Translation System (`lang.rs`)**: Dynamically loads `.lang` files from the `language/` folder.
 
-- **Rendu vidéo GPU natif (`libmpv2` + OpenGL)** : lecture fluide avec prise en charge de l'accélération matérielle (`auto-safe`) et affichage d'une mire personnalisée à l'arrêt ou en pause.
-- **Interface en 4 panneaux modulaires** :
-  1. **Explorateur de fichiers (`explorer.rs` & `search.rs`)** : accès rapide aux volumes Linux montés (`/proc/mounts`), navigation au clavier avec mémorisation de position, renommage en ligne, suppression sécurisée, recherche récursive instantanée (`+mot1 mot2 -exclure`) et glisser-déposer.
-  2. **Liste de lecture intelligente (`playlist.rs`)** : ajout direct ou par dossier, tri, et bouton **`+ Similar`** pour détecter et ajouter automatiquement les épisodes d'une même série ou saga.
-  3. **Lecteur vidéo (`player.rs` & `fullscreen*.rs`)** : mode fenêtre étendue, plein écran (`f`), et mode plein écran immersif avec contrôles et playlist en surimpression (`Ctrl + F`).
-  4. **Médias, Sous-titres & VU-Mètre temps réel (`other.rs` & `vu_meter.rs`)** : sélection des pistes audio, sous-titres et chapitres, accompagnée d'un analyseur audio temps réel (**Spectrum** & **Onde** via capture PCM PipeWire/PulseAudio).
-- **Barre supérieure dynamique (`menu.rs`)** : affichage du titre du média en cours avec animation de rotation 3D sur axe horizontal.
-- **Système de traduction externe (`lang.rs`)** : chargement dynamique de fichiers `.lang` depuis le dossier `language/`.
+## ⌨ Keyboard Shortcuts
 
----
-
-## ⌨️ Raccourcis clavier
-
-| Touche | Action |
+| Key | Action |
 | :--- | :--- |
-| **`Espace`** | Lecture / Pause |
-| **`f`** | Basculer Fenêtre étendue / Plein écran |
-| **`Ctrl + F`** | Plein écran avec contrôles et playlist en surimpression |
-| **`Flèche Gauche / Droite`** | Navigation dossiers (Explorateur) / Reculer ou Avancer |
-| **`Flèche Haut / Bas`** | Naviguer dans la liste active |
-| **`Entrée`** | Ouvrir le dossier ou lancer la lecture |
-| **`S`** | Ouvrir la recherche récursive dans l'Explorateur (`+inclure -exclure`) |
-| **`Suppr`** | Supprimer les éléments sélectionnés dans l'Explorateur |
-| **`Clic droit`** | Menu contextuel (Renommer / Supprimer) |
-| **`q`** | Quitter l'application |
+| **Space** | Play / Pause |
+| **f** | Toggle Expanded Window / Fullscreen |
+| **Ctrl + F** | Fullscreen with overlay controls and playlist |
+| **Left / Right Arrow** | Folder navigation (Explorer) / Seek backward or forward |
+| **Up / Down Arrow** | Navigate in the active list |
+| **Enter** | Open folder or start playback |
+| **S** | Open recursive search in Explorer (`+include -exclude`, `*`, `?`) |
+| **Delete** | Delete selected items in Explorer or Playlist |
+| **Right Click** | Context menu (Rename / Delete) |
+| **q** | Quit application |
 
----
+## 🛠 Prerequisites & Building (Linux)
 
-## 🛠️ Prérequis & Compilation (Linux)
+### System Dependencies
 
-### Dépendances système
-Assurez-vous d'avoir installé **Rust (`cargo`)**, les bibliothèques de développement **`libmpv`**, ainsi que **`parec`** (fourni par `pipewire-pulse` ou `pulseaudio-utils`) pour le VU-mètre temps réel :
+Make sure **Rust (`cargo`)**, **libmpv** development libraries, and **`parec`** (provided by `pipewire-pulse` or `pulseaudio-utils`) for the real-time VU meter are installed:
 
 ```bash
 # Arch Linux / Manjaro
@@ -49,15 +45,14 @@ sudo pacman -S rust mpv pipewire-pulse
 sudo apt install cargo libmpv-dev pulseaudio-utils
 ```
 
-### Lancer SparkMPV
+### Build and Run SparkMPV
+
 ```bash
 git clone https://github.com
 cd SparkMPV
 cargo run --release
 ```
 
----
+## 📄 License
 
-## 📄 Licence
-
-Projet développé par **[abrasion66](https://github.com)**.
+Project developed by **abrasion66**.
