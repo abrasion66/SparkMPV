@@ -25,6 +25,7 @@ pub struct MenuBar {
     phase: f32,
     scroll_x: f32,
     show_about: bool,
+    library: crate::library::LibraryWindow,
 }
 
 impl MenuBar {
@@ -34,6 +35,7 @@ impl MenuBar {
             phase: 0.0,
             scroll_x: 0.0,
             show_about: false,
+            library: crate::library::LibraryWindow::new(),
         }
     }
 
@@ -46,11 +48,11 @@ impl MenuBar {
     ) -> Option<MenuAction> {
         let mut action = None;
 
-        // Détection du survol en haut de l'écran (ou menu déroulant ouvert)
+        // Detect top hover or open dropdown
         let pointer_near_top =
             ui.input(|i| i.pointer.hover_pos().map(|p| p.y <= 68.0).unwrap_or(false));
         let popup_open = egui::Popup::is_any_open(ui.ctx());
-        let was_open = self.is_menu_open || popup_open || self.show_about;
+        let was_open = self.is_menu_open || popup_open || self.show_about || self.library.open;
         self.is_menu_open = pointer_near_top || popup_open;
         MENU_BLOCKS_CLICKS.store(
             was_open || self.is_menu_open || self.show_about,
@@ -150,7 +152,7 @@ impl MenuBar {
                             }
                         }
                     } else {
-                        // Affichage par défaut : bannière ASCII centrée
+                        // Default display: centered ASCII banner
                         let rect = ui.available_rect_before_wrap();
                         let font_sz = (rect.height() * 0.30).clamp(13.5, 16.5);
                         ui.vertical_centered(|ui| {
@@ -164,7 +166,7 @@ impl MenuBar {
                         });
                     }
                 } else {
-                    // Affichage au survol de la souris en haut : barre de menus complète
+                    // Full menu bar on top hover
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.label(
@@ -179,8 +181,8 @@ impl MenuBar {
                         ui.separator();
 
                         egui::MenuBar::new().ui(ui, |ui| {
+                    if ui.button("📚 Library").clicked() { self.library.open = true; }
                             // --- UI CONFIG ---
-                            ui.menu_button(lang.entry("UI Config (u)").label, |ui| {
                                 ui.menu_button(
                                     format!("🌐 {}", lang.entry("Language (l)").label),
                                     |ui| {
@@ -196,7 +198,7 @@ impl MenuBar {
                                     },
                                 );
 
-                                ui.separator();
+                                
                                 ui.menu_button(
                                     format!("🎨 {}", lang.entry("Theme (t)").label),
                                     |ui| {
@@ -213,7 +215,6 @@ impl MenuBar {
                                         }
                                     },
                                 );
-                            });
 
                             if ui
                                 .button(format!("ℹ {}", lang.entry("About").label))
@@ -242,6 +243,8 @@ impl MenuBar {
                     });
                 }
             });
+
+        self.library.ui(ui);
 
         if self.show_about {
             let modal = egui::Modal::new(egui::Id::unique("about_modal"))

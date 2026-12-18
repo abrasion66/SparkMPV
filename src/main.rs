@@ -10,6 +10,7 @@ mod fullscreen;
 mod fullscreen_control;
 mod fullscreen_overlay;
 mod lang;
+mod library;
 mod menu;
 mod other;
 mod player;
