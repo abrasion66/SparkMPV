@@ -93,7 +93,7 @@ impl SparkPlayerApp {
 
         let mpv = Mpv::with_initializer(|init| {
             init.set_property("vo", "libmpv")?;
-            init.set_property("hwdec", "auto-safe")?;
+            init.set_property("hwdec", "auto-copy")?;
             init.set_property("keep-open", "yes")?;
             Ok(())
         })
@@ -633,7 +633,7 @@ impl eframe::App for SparkPlayerApp {
                 .show(ui, |ui| {
                     let screen_rect = ui.max_rect();
                     if is_playing {
-                        self.player.paint_video_in_rect(ui.painter(), screen_rect);
+                        self.player.paint_playback(ui.ctx(), ui.painter(), screen_rect);
                     } else {
                         self.player.paint_mire(ui.ctx(), ui.painter(), screen_rect);
                     }
@@ -828,7 +828,7 @@ impl eframe::App for SparkPlayerApp {
                                         Vec2::new(ui.available_width(), video_h),
                                         |ui| {
                                             if !self.fs_overlay.active {
-                                                self.player.ui(ui, is_playing, &self.lang);
+                                                self.player.ui(ui, is_playing);
                                             }
                                         },
                                     );
@@ -856,7 +856,6 @@ impl eframe::App for SparkPlayerApp {
                                 ui,
                                 &self.mpv,
                                 self.active_pane == ActivePane::Other,
-                                self.player.is_paused,
                                 &self.lang,
                             );
                             if clicked {

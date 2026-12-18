@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use crate::{
     accent_cyan, accent_green, accent_orange, accent_purple, accent_red, bg_card, bg_dark,
     text_main,

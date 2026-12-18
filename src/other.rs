@@ -1,5 +1,4 @@
 use crate::lang::LangManager;
-use crate::vu_meter::VuMeter;
 use crate::{
     accent_cyan, accent_green, accent_orange, accent_purple, bg_card, border_inactive, text_main,
     text_muted,
@@ -36,12 +35,12 @@ pub struct OtherPane {
     pub current_chapter: i64,
     active_tab: ActiveTab,
     last_path: String,
+    last_sync_time: f64,
     file_format: String,
     video_codec: String,
     video_details: String,
     audio_codec: String,
     audio_channels: String,
-    vu_meter: VuMeter,
 }
 
 impl OtherPane {
@@ -55,12 +54,12 @@ impl OtherPane {
             current_chapter: -1,
             active_tab: ActiveTab::Subtitles,
             last_path: String::new(),
+            last_sync_time: -1.0,
             file_format: "-".into(),
             video_codec: "-".into(),
             video_details: String::new(),
             audio_codec: "-".into(),
             audio_channels: String::new(),
-            vu_meter: VuMeter::new(),
         }
     }
 
@@ -175,6 +174,11 @@ impl OtherPane {
     }
 
     fn sync_from_mpv(&mut self, mpv: &Mpv, lang: &LangManager) {
+        let now = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+        if (now - self.last_sync_time).abs() < 0.25 && !self.last_path.is_empty() {
+            return;
+        }
+        self.last_sync_time = now;
         let path: String = mpv.get_property("path").unwrap_or_default();
         let filename: String = mpv.get_property("filename").unwrap_or_default();
         let key = if !path.is_empty() {
@@ -481,7 +485,6 @@ impl OtherPane {
         ui: &mut egui::Ui,
         mpv: &Mpv,
         is_focused: bool,
-        is_paused: bool,
         lang: &LangManager,
     ) -> bool {
         self.sync_from_mpv(mpv, lang);
@@ -502,9 +505,7 @@ impl OtherPane {
             .inner_margin(Vec2::new(10.0, 8.0))
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                let total_h = ui.available_height();
-                let vu_h = (total_h * 0.33).clamp(58.0, 120.0);
-                let top_h = (total_h - vu_h - 6.0).max(60.0);
+                let top_h = ui.available_height().max(60.0);
 
                 ui.allocate_ui(Vec2::new(ui.available_width(), top_h), |ui| {
                     ui.set_min_size(Vec2::new(ui.available_width(), top_h));
@@ -708,10 +709,6 @@ impl OtherPane {
                                 }
                             });
                     }
-                });
-                ui.add_space(6.0);
-                ui.allocate_ui(Vec2::new(ui.available_width(), vu_h), |ui| {
-                    self.vu_meter.ui(ui, mpv, is_playing, is_paused);
                 });
             });
 
