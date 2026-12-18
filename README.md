@@ -64,6 +64,18 @@ cd SparkMPV
 cargo run --release
 ```
 
+### Build an Arch Linux Package (`.pkg.tar.zst`)
+
+```bash
+# Generic x86_64 package
+makepkg -si
+
+# Optimized x86-64-v3 package (AVX2 / modern Intel & AMD CPUs)
+SPARK_V3=1 makepkg -si
+```
+
+*(Optional)* Copy `scripts/cargo-archpkg` to `~/.cargo/bin/` to build packages via `cargo archpkg` or `cargo archpkg v3`.
+
 ## 📄 License
 
 Project developed by **abrasion66**.

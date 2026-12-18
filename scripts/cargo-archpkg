@@ -1,0 +1,8 @@
+#!/bin/sh
+shift
+if [ "$1" = "v3" ]; then
+    shift
+    SPARK_V3=1 exec makepkg -sf "$@"
+else
+    exec makepkg -sf "$@"
+fi
