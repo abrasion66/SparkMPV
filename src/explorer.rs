@@ -183,6 +183,9 @@ impl ExplorerPane {
         self.anchor_idx = None;
         self.scroll_to_cursor = false;
 
+        if crate::detect::is_in_library(&self.current_dir) {
+            crate::detect::sync_virtual_library();
+        }
         if !crate::detect::is_library_mount(&self.current_dir)
             && let Some(parent) = self.current_dir.parent()
         {
@@ -193,7 +196,7 @@ impl ExplorerPane {
                 format_tag: None,
             });
         }
-        if crate::detect::is_library_mount(&self.current_dir) {
+        if false {
             let mut dirs = Vec::new();
             let mut files = Vec::new();
             for lib_dir in crate::library::load_library() {
@@ -262,6 +265,11 @@ impl ExplorerPane {
                 continue;
             }
             if path.is_dir() {
+                if crate::detect::is_in_library(&self.current_dir)
+                    && !dir_has_matching_media(&path, self.filter_audio, self.filter_video, 0)
+                {
+                    continue;
+                }
                 dirs.push(DirEntryItem {
                     name: raw_name,
                     path,
@@ -269,6 +277,11 @@ impl ExplorerPane {
                     format_tag: None,
                 });
             } else {
+                if crate::detect::is_in_library(&self.current_dir)
+                    && !has_matching_ext_hint(&path, self.filter_audio, self.filter_video)
+                {
+                    continue;
+                }
                 let stem = path
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -351,7 +364,7 @@ impl ExplorerPane {
         self.entries
             .iter()
             .filter(|e| !e.is_dir)
-            .map(|e| e.path.clone())
+            .map(|e| crate::detect::resolve_real_path(&e.path))
             .collect()
     }
 
@@ -409,7 +422,7 @@ impl ExplorerPane {
             .iter()
             .filter_map(|&idx| self.entries.get(idx))
             .filter(|e| !e.is_dir)
-            .map(|e| e.path.clone())
+            .map(|e| crate::detect::resolve_real_path(&e.path))
             .collect()
     }
 
@@ -467,7 +480,7 @@ impl ExplorerPane {
                 .iter()
                 .filter_map(|&x| self.entries.get(x))
                 .filter(|e| e.name != "..")
-                .map(|e| e.path.clone())
+                .map(|e| crate::detect::resolve_real_path(&e.path))
                 .collect();
             return None;
         }
@@ -545,7 +558,10 @@ impl ExplorerPane {
         while let Ok((g, target, detected)) = rx.try_recv() {
             if g != self.scan_gen { continue; }
             if let Some(idx) = self.entries.iter().position(|e| !e.is_dir && e.path == target) {
-                if let Some(tag) = detected {
+                if let Some(tag) = detected.filter(|t| {
+                    !crate::detect::is_in_library(&self.current_dir)
+                        || is_format_allowed(t, self.filter_audio, self.filter_video)
+                }) {
                     self.entries[idx].format_tag = Some(tag);
                 } else {
                     self.entries.remove(idx);
@@ -577,28 +593,24 @@ impl ExplorerPane {
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Vec2::new(10.0, 8.0))
             .show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
-                ui.horizontal_wrapped(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
 
-            let mut job = egui::text::LayoutJob::default();
-            let fg_s = if self.search.active { bg_card() } else { accent_cyan() };
-            let fg_r = if self.search.active { bg_card() } else { text_main() };
-            job.append("S", 0.0, egui::TextFormat {
-                font_id: egui::FontId::proportional(11.5),
-                color: fg_s,
-                ..Default::default()
-            });
-            job.append("earch", 0.0, egui::TextFormat {
-                font_id: egui::FontId::monospace(11.0),
-                color: fg_r,
-                ..Default::default()
-            });
-            if ui.add(
-                egui::Button::new(job)
-                    .fill(if self.search.active { accent_cyan() } else { bg_card() }),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand)
+            let s_fg = if self.search.active { bg_card() } else { text_main() };
+            let s_bg = if self.search.active { accent_cyan() } else { bg_card() };
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("Search")
+                            .size(11.0)
+                            .monospace()
+                            .color(s_fg),
+                    )
+                    .fill(s_bg),
+                )
+                .on_hover_text("Recursive file search (S)
+Supports +include, -exclude, and * / ? wildcards")
+                .on_hover_cursor(CursorIcon::PointingHand)
             .clicked()
             {
                 if self.search.active {
@@ -674,7 +686,15 @@ impl ExplorerPane {
                 });
                 ui.add_space(4.0);
 
-                let path_str = self.current_dir.to_string_lossy().to_string();
+                let path_str = if crate::detect::is_library_mount(&self.current_dir) {
+                "Library".to_string()
+            } else {
+                self.current_dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("/")
+                    .to_string()
+            };
                 ui.horizontal(|ui| {
                 ui.add(
                     egui::Label::new(
@@ -685,42 +705,38 @@ impl ExplorerPane {
                     )
                     .truncate(),
                 );
-                if crate::detect::is_library_mount(&self.current_dir) {
+                if crate::detect::is_in_library(&self.current_dir) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let v_col = if self.filter_video { bg_card() } else { text_muted() };
-                        let v_bg = if self.filter_video { accent_cyan() } else { bg_card() };
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Video").size(10.5).strong().monospace().color(v_col),
-                                )
-                                .fill(v_bg),
-                            )
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            self.filter_video = !self.filter_video;
-                            config.set_library_filters(self.filter_audio, self.filter_video);
-                            self.refresh();
-                        }
-
-                        let a_col = if self.filter_audio { bg_card() } else { text_muted() };
-                        let a_bg = if self.filter_audio { accent_cyan() } else { bg_card() };
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Audio").size(10.5).strong().monospace().color(a_col),
-                                )
-                                .fill(a_bg),
-                            )
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            self.filter_audio = !self.filter_audio;
-                            config.set_library_filters(self.filter_audio, self.filter_video);
-                            self.refresh();
-                        }
-                    });
+                        let make_filter_btn = |ui: &mut egui::Ui, label: &str, active: bool, hint: &str| -> bool {
+                    let (fg, stroke_col) = if active {
+                        (crate::accent_green(), crate::accent_green())
+                    } else {
+                        (crate::accent_red(), crate::accent_red())
+                    };
+                    let mut rt = RichText::new(label).size(10.5).strong().monospace().color(fg);
+                    if !active {
+                        rt = rt.strikethrough();
+                    }
+                    ui.add(
+                        egui::Button::new(rt)
+                            .fill(bg_card())
+                            .stroke(Stroke::new(1.2, stroke_col)),
+                    )
+                    .on_hover_text(hint)
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                };
+                if make_filter_btn(ui, "Video", self.filter_video, "Hide/Show video files") {
+                    self.filter_video = !self.filter_video;
+                    config.set_library_filters(self.filter_audio, self.filter_video);
+                    self.refresh();
+                }
+                if make_filter_btn(ui, "Audio", self.filter_audio, "Hide/Show audio files") {
+                    self.filter_audio = !self.filter_audio;
+                    config.set_library_filters(self.filter_audio, self.filter_video);
+                    self.refresh();
+                }
+            });
                 }
             });
                 ui.add_space(4.0);
@@ -858,7 +874,7 @@ impl ExplorerPane {
                                             .iter()
                                             .filter_map(|&x| self.entries.get(x))
                                             .filter(|e| e.name != "..")
-                                            .map(|e| e.path.clone())
+                                            .map(|e| crate::detect::resolve_real_path(&e.path))
                                             .collect();
                                         ui.close();
                                     }
@@ -868,7 +884,7 @@ impl ExplorerPane {
                                 if is_dir {
                                     nav_target = Some(entry_path.clone());
                                 } else {
-                                    play_direct = Some(entry_path.clone());
+                                    play_direct = Some(crate::detect::resolve_real_path(&entry_path));
                                 }
                             }
 

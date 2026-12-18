@@ -193,7 +193,7 @@ impl SparkPlayerApp {
             .entries
             .iter()
             .filter(|e| !e.is_dir && e.format_tag.is_some())
-            .map(|e| e.path.clone())
+            .map(|e| detect::resolve_real_path(&e.path))
             .collect()
     }
 
@@ -343,17 +343,17 @@ impl SparkPlayerApp {
 
         let mut search_dirs = Vec::new();
         if let Some(parent) = ref_file.parent() {
-            search_dirs.push(parent.to_path_buf());
+            search_dirs.push(detect::resolve_real_path(parent));
         }
-        if !search_dirs.contains(&self.explorer.current_dir) {
-            search_dirs.push(self.explorer.current_dir.clone());
+        let exp_dir = detect::resolve_real_path(&self.explorer.current_dir);
+        if !search_dirs.contains(&exp_dir) {
+            search_dirs.push(exp_dir);
         }
-
         let mut matches = Vec::new();
         for dir in search_dirs {
             if let Ok(rd) = std::fs::read_dir(&dir) {
                 for entry in rd.flatten() {
-                    let p = entry.path();
+                    let p = detect::resolve_real_path(&entry.path());
                     if p.is_file() && detect::detect_media_format(&p).is_some() {
                         let candidate_stem = Self::extract_series_stem(&p);
                         if Self::is_similar_title(&target_stem, &candidate_stem)
@@ -365,7 +365,6 @@ impl SparkPlayerApp {
                 }
             }
         }
-
         if matches.len() <= 1 && matches.first() == Some(&ref_file) {
             return Vec::new();
         }
@@ -618,6 +617,13 @@ impl eframe::App for SparkPlayerApp {
         }
 
         self.fs_overlay.sync_visuals(ui.ctx());
+        if self.fs_overlay.active {
+            ui.ctx().all_styles_mut(|s| {
+                s.visuals.window_fill = s.visuals.window_fill.linear_multiply(0.65);
+                s.visuals.panel_fill = s.visuals.panel_fill.linear_multiply(0.65);
+                s.visuals.faint_bg_color = s.visuals.faint_bg_color.linear_multiply(0.65);
+            });
+        }
         self.handle_global_keyboard(ui);
 
         let is_playing = self.playlist.current_index.is_some()
@@ -737,10 +743,10 @@ impl eframe::App for SparkPlayerApp {
                 }
 
                 let avail = ui.available_size();
-                let left_w = self.compute_left_col_width(ui.ctx(), avail.x);
-                let right_w = (avail.x - left_w - 10.0).max(200.0);
-                let top_h = (avail.y - 10.0) * 0.5;
-                let bot_h = avail.y - top_h - 10.0;
+            let left_w = ((avail.x - 10.0) * 0.5).floor();
+            let right_w = (avail.x - left_w - 10.0).max(200.0);
+            let top_h = ((avail.y - 10.0) * 0.5).floor();
+            let bot_h = (avail.y - top_h - 10.0).max(100.0);
 
                 let is_dragging_files = !self.explorer.dragged_files.is_empty();
 
@@ -808,12 +814,16 @@ impl eframe::App for SparkPlayerApp {
                                 }
                             }
 
-                            let clicked = render_panel_frame(
-                                &format!("3. {}", self.lang.t("Player")),
-                                accent_green(),
-                                self.active_pane == ActivePane::Player || player_drop_hover,
-                                ui,
-                                |ui| {
+                            let is_player_sel = self.active_pane == ActivePane::Player || player_drop_hover;
+                    let p_border_col = if is_player_sel { accent_green() } else { border_inactive() };
+                    let p_border_w = if is_player_sel { 1.5 } else { 1.0 };
+                    let p_fill = ui.style().visuals.window_fill;
+                    let frame_resp = egui::Frame::new()
+                        .fill(p_fill)
+                        .stroke(egui::Stroke::new(p_border_w, p_border_col))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(Vec2::new(10.0, 8.0))
+                        .show(ui, |ui| {
                                     let preview_ts = if self.playlist.current_index.is_none() {
                                         self.playlist
                                             .items
@@ -823,7 +833,7 @@ impl eframe::App for SparkPlayerApp {
                                         None
                                     };
 
-                                    let video_h = (ui.available_height() - 68.0).max(40.0);
+                                    let video_h = (ui.available_height() - 78.0).max(40.0);
                                     ui.allocate_ui(
                                         Vec2::new(ui.available_width(), video_h),
                                         |ui| {
@@ -844,14 +854,19 @@ impl eframe::App for SparkPlayerApp {
                                     ) {
                                         self.handle_control_action(act);
                                     }
-                                },
-                            );
-                            if clicked {
-                                self.active_pane = ActivePane::Player;
-                            }
+                                });
+                    let p_rect = frame_resp.response.rect;
+                    let clicked = ui.input(|i| {
+                        (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
+                            && i.pointer.interact_pos().map_or(false, |pos| p_rect.contains(pos))
+                    });
+                    if clicked {
+                        self.active_pane = ActivePane::Player;
+                    }
                         });
 
-                        ui.allocate_ui(Vec2::new(right_w, bot_h), |ui| {
+                        ui.allocate_ui(Vec2::new(right_w, ui.available_height().max(40.0)), |ui| {
+                        ui.set_max_size(ui.available_size());
                             let clicked = self.other.ui(
                                 ui,
                                 &self.mpv,

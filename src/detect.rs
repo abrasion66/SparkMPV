@@ -132,6 +132,66 @@ pub fn is_library_mount(path: &Path) -> bool {
     path == std::env::temp_dir().join("sparkmpv_library")
 }
 
+pub fn is_in_library(path: &Path) -> bool {
+    path.starts_with(std::env::temp_dir().join("sparkmpv_library"))
+}
+
+pub fn resolve_real_path(path: &Path) -> std::path::PathBuf {
+    if is_in_library(path) {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    }
+}
+
+#[cfg(unix)]
+pub fn sync_virtual_library() {
+    use std::collections::HashSet;
+    let (_, mount_dir) = virtual_library_mount();
+    let mut expected = HashSet::new();
+
+    for lib_dir in crate::library::load_library() {
+        if let Ok(rd) = std::fs::read_dir(&lib_dir) {
+            for entry in rd.flatten() {
+                let target = entry.path();
+                let raw_name = entry.file_name().to_string_lossy().to_string();
+                if raw_name.starts_with('.') {
+                    continue;
+                }
+                let mut link_name = raw_name.clone();
+                let mut counter = 2;
+                while expected.contains(&link_name) {
+                    link_name = format!("{} ({})", raw_name, counter);
+                    counter += 1;
+                }
+                expected.insert(link_name.clone());
+                let link_path = mount_dir.join(&link_name);
+
+                let needs_update = match std::fs::read_link(&link_path) {
+                    Ok(existing_target) => existing_target != target,
+                    Err(_) => true,
+                };
+                if needs_update {
+                    let _ = std::fs::remove_file(&link_path);
+                    let _ = std::os::unix::fs::symlink(&target, &link_path);
+                }
+            }
+        }
+    }
+
+    if let Ok(rd) = std::fs::read_dir(&mount_dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !expected.contains(&name) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn sync_virtual_library() {}
+
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() || haystack.len() < needle.len() {
