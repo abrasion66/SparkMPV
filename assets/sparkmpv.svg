@@ -4,29 +4,21 @@
       <stop offset="0%" stop-color="#1a1b26"/>
       <stop offset="100%" stop-color="#24283b"/>
     </linearGradient>
-    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#7dcfff"/>
-      <stop offset="50%" stop-color="#bb9af7"/>
-      <stop offset="100%" stop-color="#f7768e"/>
-    </linearGradient>
     <linearGradient id="sparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#7dcfff"/>
       <stop offset="50%" stop-color="#bb9af7"/>
       <stop offset="100%" stop-color="#f7768e"/>
     </linearGradient>
-    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="5" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
   </defs>
 
-  <rect x="20" y="20" width="216" height="216" rx="48" fill="url(#bgGrad)" stroke="url(#borderGrad)" stroke-width="5"/>
+  <rect x="20" y="20" width="216" height="216" rx="48" fill="url(#bgGrad)" stroke="url(#sparkGrad)" stroke-width="5"/>
 
-  <g filter="url(#glow)">
-    <path d="M 86 68 L 190 128 L 86 188 Z" fill="none" stroke="url(#sparkGrad)" stroke-width="13" stroke-linejoin="round"/>
-    <path d="M 129 94 L 104 132 L 124 132 L 114 162 L 146 124 L 126 124 Z" fill="none" stroke="url(#sparkGrad)" stroke-width="3.5" stroke-linejoin="round"/>
-  </g>
+  <!-- Halo doux compatible GitHub -->
+  <path d="M 86 68 L 190 128 L 86 188 Z" fill="none" stroke="url(#sparkGrad)" stroke-width="22" stroke-linejoin="round" opacity="0.22"/>
+
+  <!-- Triangle de lecture principal -->
+  <path d="M 86 68 L 190 128 L 86 188 Z" fill="none" stroke="url(#sparkGrad)" stroke-width="13" stroke-linejoin="round"/>
+
+  <!-- Éclair central -->
+  <path d="M 129 94 L 104 132 L 124 132 L 114 162 L 146 124 L 126 124 Z" fill="none" stroke="url(#sparkGrad)" stroke-width="3.5" stroke-linejoin="round"/>
 </svg>
