@@ -570,7 +570,7 @@ impl SparkPlayerApp {
 
         if in_expanded_view {
             if self.pl_overlay.visible && self.fs_controls.controls_visible {
-                let act = ui.input_mut(|i| self.playlist.handle_keyboard(i));
+                let act = ui.input_mut(|i| { if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) { self.playlist.undo(); } self.playlist.handle_keyboard(i) });
                 if let Some(a) = act {
                     self.handle_playlist_action(a);
                 }

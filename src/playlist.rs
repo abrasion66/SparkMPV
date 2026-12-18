@@ -21,6 +21,7 @@ pub struct PlaylistPane {
     pub selected_idx: usize,
     pub current_index: Option<usize>,
     scroll_to_selected: bool,
+    undo_stack: Vec<(Vec<PathBuf>, usize, Option<usize>)>,
 }
 
 impl PlaylistPane {
@@ -30,6 +31,7 @@ impl PlaylistPane {
             selected_idx: 0,
             current_index: None,
             scroll_to_selected: false,
+            undo_stack: Vec::new(),
         }
     }
 
@@ -58,6 +60,25 @@ impl PlaylistPane {
             .map(|p| Self::display_stem(p))
             .max_by_key(|s| s.chars().count())
     }
+    fn push_undo(&mut self) {
+        if !self.items.is_empty() {
+            self.undo_stack.push((self.items.clone(), self.selected_idx, self.current_index));
+        }
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if let Some((prev_items, prev_sel, prev_cur)) = self.undo_stack.pop() {
+            self.items = prev_items;
+            self.selected_idx = prev_sel.min(self.items.len().saturating_sub(1));
+            self.current_index = prev_cur.filter(|&c| c < self.items.len());
+            self.scroll_to_selected = true;
+            true
+        } else {
+            false
+        }
+    }
+
+
 
     pub fn handle_keyboard(&mut self, i: &InputState) -> Option<PlaylistAction> {
         if self.items.is_empty() {
@@ -76,6 +97,7 @@ impl PlaylistPane {
             return Some(PlaylistAction::Play(self.selected_idx));
         }
         if i.key_pressed(Key::Delete) {
+            self.push_undo();
             let idx = self.selected_idx;
             self.items.remove(idx);
             let was_playing = self.current_index == Some(idx);
@@ -105,6 +127,11 @@ impl PlaylistPane {
         is_dragging_files: bool,
         config: &AppConfig,
     ) -> (bool, Option<PlaylistAction>, bool) {
+        if !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Z))
+        {
+            self.undo();
+        }
         let mut action = None;
         let mut dropped_here = false;
         let pane_rect = ui.max_rect();
@@ -181,7 +208,8 @@ impl PlaylistPane {
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                     {
-                        self.items.clear();
+                        self.push_undo();
+                    self.items.clear();
                         self.selected_idx = 0;
                         self.current_index = None;
                     }
@@ -361,6 +389,7 @@ impl PlaylistPane {
                             action = Some(PlaylistAction::Play(i));
                         }
                         if let Some(i) = to_remove {
+                    self.push_undo();
                             self.items.remove(i);
                             if self.current_index == Some(i) {
                                 action = Some(PlaylistAction::Stopped);
