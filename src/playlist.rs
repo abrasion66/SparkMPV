@@ -20,6 +20,8 @@ pub struct PlaylistPane {
     pub items: Vec<PathBuf>,
     pub selected_idx: usize,
     pub current_index: Option<usize>,
+    pub shuffle: bool,
+    pub next_shuffle_idx: Option<usize>,
     scroll_to_selected: bool,
     undo_stack: Vec<(Vec<PathBuf>, usize, Option<usize>)>,
 }
@@ -30,8 +32,83 @@ impl PlaylistPane {
             items: Vec::new(),
             selected_idx: 0,
             current_index: None,
+            shuffle: false,
+            next_shuffle_idx: None,
             scroll_to_selected: false,
             undo_stack: Vec::new(),
+        }
+    }
+
+    pub fn focus_selected(&mut self) {
+        if !self.items.is_empty() {
+            self.selected_idx = self.selected_idx.min(self.items.len() - 1);
+            self.scroll_to_selected = true;
+        }
+    }
+
+    pub fn pick_random_index(&self, exclude: Option<usize>) -> Option<usize> {
+        let len = self.items.len();
+        if len == 0 {
+            return None;
+        }
+        if len == 1 {
+            return Some(0);
+        }
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        let mut hasher = RandomState::new().build_hasher();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        hasher.write_u128(nanos);
+        hasher.write_usize(exclude.unwrap_or(usize::MAX));
+        hasher.write_usize(self.selected_idx);
+        let h = hasher.finish() as usize;
+        if let Some(ex) = exclude.filter(|&e| e < len) {
+            let r = h % (len - 1);
+            Some(if r >= ex { r + 1 } else { r })
+        } else {
+            Some(h % len)
+        }
+    }
+
+    pub fn ensure_next_shuffle(&mut self) {
+        if !self.shuffle || self.items.is_empty() {
+            self.next_shuffle_idx = None;
+            return;
+        }
+        let len = self.items.len();
+        if len == 1 {
+            self.next_shuffle_idx = Some(0);
+            return;
+        }
+        let valid = self
+            .next_shuffle_idx
+            .is_some_and(|idx| idx < len && Some(idx) != self.current_index);
+        if !valid {
+            self.next_shuffle_idx = self.pick_random_index(self.current_index);
+        }
+    }
+
+    pub fn pick_next_index(&mut self, current: usize) -> Option<usize> {
+        if self.items.is_empty() {
+            return None;
+        }
+        if self.shuffle {
+            let len = self.items.len();
+            if let Some(next) = self
+                .next_shuffle_idx
+                .filter(|&n| n < len && (len == 1 || n != current))
+            {
+                Some(next)
+            } else {
+                self.pick_random_index(Some(current))
+            }
+        } else if current + 1 < self.items.len() {
+            Some(current + 1)
+        } else {
+            None
         }
     }
 
@@ -113,8 +190,12 @@ impl PlaylistPane {
                 self.selected_idx = 0;
             }
             if was_playing {
+                self.next_shuffle_idx = None;
+                self.ensure_next_shuffle();
                 return Some(PlaylistAction::Stopped);
             }
+            self.next_shuffle_idx = None;
+            self.ensure_next_shuffle();
         }
         None
     }
@@ -126,6 +207,18 @@ impl PlaylistPane {
         lang: &LangManager,
         is_dragging_files: bool,
         config: &AppConfig,
+    ) -> (bool, Option<PlaylistAction>, bool) {
+        self.ui_with_options(ui, is_focused, lang, is_dragging_files, config, false)
+    }
+
+    pub fn ui_with_options(
+        &mut self,
+        ui: &mut egui::Ui,
+        is_focused: bool,
+        lang: &LangManager,
+        is_dragging_files: bool,
+        config: &AppConfig,
+        transparent: bool,
     ) -> (bool, Option<PlaylistAction>, bool) {
         if !ui.ctx().egui_wants_keyboard_input()
             && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Z))
@@ -148,7 +241,7 @@ impl PlaylistPane {
             dropped_here = true;
         }
 
-        let title = "Playlist".to_string();
+        let title = lang.entry("Playlist").label;
 
         let is_selected = is_focused || drag_hover;
         let border_color = if is_selected {
@@ -157,18 +250,25 @@ impl PlaylistPane {
             border_inactive()
         };
         let border_width = if is_selected { 1.5 } else { 1.0 };
-        let fill_color = ui.style().visuals.window_fill;
+        let fill_color = if transparent {
+            let base = ui.style().visuals.window_fill;
+            Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 190)
+        } else {
+            ui.style().visuals.window_fill
+        };
 
         let frame_resp = egui::Frame::new()
             .fill(fill_color)
-            .stroke(Stroke::new(border_width, border_color))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Vec2::new(10.0, 8.0))
+            .outer_margin(0.0)
             .show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
+                let inner_sz = ui.available_size();
+                ui.set_min_size(inner_sz);
+                ui.set_max_size(inner_sz);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(&title)
+                        RichText::new(title)
                             .size(12.5)
                             .strong()
                             .color(if is_selected {
@@ -192,8 +292,29 @@ impl PlaylistPane {
                     {
                         action = Some(PlaylistAction::AddSimilar);
                     }
+                    ui.add_space(6.0);
+                    let shuffle_lbl = lang.entry("Shuffle").label;
+                    let tooltip = if self.shuffle {
+                        shuffle_lbl.clone()
+                    } else {
+                        lang.entry("Sequential").label
+                    };
+                    if ui
+                        .radio(self.shuffle, shuffle_lbl)
+                        .on_hover_text(tooltip)
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.shuffle = !self.shuffle;
+                        self.next_shuffle_idx = None;
+                        self.ensure_next_shuffle();
+                    }
                 });
                 ui.add_space(4.0);
+
+                if self.shuffle {
+                    self.ensure_next_shuffle();
+                }
 
                 ui.horizontal(|ui| {
                     let clear_btn = egui::Button::new(
@@ -205,9 +326,10 @@ impl PlaylistPane {
                         .clicked()
                     {
                         self.push_undo();
-                    self.items.clear();
+                        self.items.clear();
                         self.selected_idx = 0;
                         self.current_index = None;
+                        self.next_shuffle_idx = None;
                     }
 
                     let add_btn = egui::Button::new(
@@ -248,6 +370,14 @@ impl PlaylistPane {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         let row_height = 22.0;
 
+                        let blink_on = if self.shuffle && self.next_shuffle_idx.is_some() {
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_millis(180));
+                            (ui.input(|inp| inp.time) * 2.5).sin() >= 0.0
+                        } else {
+                            false
+                        };
+
                         for (i, path) in self.items.iter().enumerate() {
                             let name = Self::display_stem(path);
                             let is_playing = self.current_index == Some(i);
@@ -279,7 +409,11 @@ impl PlaylistPane {
                             let row_bg = if is_selected {
                                 accent_purple().linear_multiply(0.26)
                             } else if hovered {
-                                bg_card()
+                                if transparent {
+                                    bg_card().linear_multiply(0.82)
+                                } else {
+                                    bg_card()
+                                }
                             } else {
                                 Color32::TRANSPARENT
                             };
@@ -335,7 +469,7 @@ impl PlaylistPane {
                                 let color = if is_playing {
                                     accent_green()
                                 } else {
-                                    accent_cyan()
+                                    accent_purple()
                                 };
                                 let galley =
                                     ui.fonts_mut(|f| f.layout_no_wrap(time_str, font_id, color));
@@ -359,8 +493,20 @@ impl PlaylistPane {
 
                             ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
                                 ui.horizontal_centered(|ui| {
+                                    let is_next_shuffle =
+                                        self.shuffle && !is_playing && self.next_shuffle_idx == Some(i);
                                     let prefix = if is_playing {
                                         RichText::new("▶").color(accent_green()).strong()
+                                    } else if is_next_shuffle {
+                                        let col = if blink_on {
+                                            accent_orange()
+                                        } else {
+                                            bg_card()
+                                        };
+                                        RichText::new(format!("{:02}.", i + 1))
+                                            .color(col)
+                                            .strong()
+                                            .monospace()
                                     } else {
                                         RichText::new(format!("{:02}.", i + 1))
                                             .color(text_muted())
@@ -385,7 +531,7 @@ impl PlaylistPane {
                             action = Some(PlaylistAction::Play(i));
                         }
                         if let Some(i) = to_remove {
-                    self.push_undo();
+                            self.push_undo();
                             self.items.remove(i);
                             if self.current_index == Some(i) {
                                 action = Some(PlaylistAction::Stopped);
@@ -394,11 +540,19 @@ impl PlaylistPane {
                                     self.current_index = Some(c - 1);
                                 }
                             }
+                            self.next_shuffle_idx = None;
+                            self.ensure_next_shuffle();
                         }
                     });
             });
 
         let rect = frame_resp.response.rect;
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(border_width, border_color),
+            egui::StrokeKind::Inside,
+        );
         let clicked = ui.input(|i| {
             (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
                 && i.pointer.interact_pos().map_or(false, |p| rect.contains(p))

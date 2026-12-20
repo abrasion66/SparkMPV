@@ -195,6 +195,19 @@ impl ControlsPane {
         dur: f64,
         is_playing: bool,
     ) -> Option<f64> {
+        Self::draw_progress_bar_with_skips(ui, width, pos, dur, is_playing, &[], false)
+    }
+
+    /// Barre de progression visuelle affichant également les plages Skip éventuelles.
+    pub fn draw_progress_bar_with_skips(
+        ui: &mut egui::Ui,
+        width: f32,
+        pos: f64,
+        dur: f64,
+        is_playing: bool,
+        skip_ranges: &[(f64, f64)],
+        skip_active: bool,
+    ) -> Option<f64> {
         let height = 18.0;
         let sense = if is_playing && dur > 0.0 {
             egui::Sense::click_and_drag()
@@ -236,6 +249,32 @@ impl ControlsPane {
                 accent_purple()
             };
             painter.rect_filled(fill_rect, CornerRadius::same(3), fill_col);
+        }
+
+        // Bandes visuelles pour les plages Skip
+        if dur > 0.0 && !skip_ranges.is_empty() {
+            let oc = crate::accent_orange();
+            let alpha = if skip_active { 190 } else { 95 };
+            let band_col = Color32::from_rgba_unmultiplied(oc.r(), oc.g(), oc.b(), alpha);
+            for &(s, e) in skip_ranges {
+                let r0 = (s / dur).clamp(0.0, 1.0) as f32;
+                let r1 = (e / dur).clamp(0.0, 1.0) as f32;
+                if r1 > r0 {
+                    let x0 = track_rect.left() + track_rect.width() * r0;
+                    let x1 = (track_rect.left() + track_rect.width() * r1).max(x0 + 3.0);
+                    let band = Rect::from_min_max(
+                        Pos2::new(x0, track_rect.top() - 2.0),
+                        Pos2::new(x1, track_rect.bottom() + 2.0),
+                    );
+                    painter.rect_filled(band, CornerRadius::same(2), band_col);
+                    painter.rect_stroke(
+                        band,
+                        CornerRadius::same(2),
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(oc.r(), oc.g(), oc.b(), 235)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
         }
 
         // Curseur de positionnement exact
@@ -326,6 +365,7 @@ impl ControlsPane {
     }
 
     /// Une seule ligne compacte de boutons de lecture standards + barre de progression + volume
+    #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -333,6 +373,8 @@ impl ControlsPane {
         is_playing: bool,
         is_paused: bool,
         preview_ts: Option<SavedTimestamp>,
+        skip_ranges: &[(f64, f64)],
+        skip_active: bool,
     ) -> Option<ControlAction> {
         let mut action = None;
         let btn_bg = bg_dark();
@@ -371,9 +413,15 @@ impl ControlsPane {
                         );
 
                         let bar_w = (ui.available_width() - 48.0).max(60.0);
-                        if let Some(new_pos) =
-                            Self::draw_progress_bar(ui, bar_w, pos, dur, is_playing)
-                        {
+                        if let Some(new_pos) = Self::draw_progress_bar_with_skips(
+                            ui,
+                            bar_w,
+                            pos,
+                            dur,
+                            is_playing,
+                            skip_ranges,
+                            skip_active,
+                        ) {
                             let _ = mpv.set_property("time-pos", new_pos);
                         }
 

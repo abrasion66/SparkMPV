@@ -113,3 +113,50 @@ Spark (2×2 Grid) = Spark (grille 2×2)
 Media Player Classic = Media Player Classic
 Playlist = Playlist
 Explorer = Explorateur
+Shuffle = Aléatoire
+Sequential = Séquentiel
+2×2 = 2×2
+Windowed = Fenêtrée
+Overlay = Overlay
+Fullscreen = Plein écran
+
+# Plages Skip
+Skip = Skip
+Skip ON = Skip ON
+Skip OFF = Skip OFF
+Active = Actif
+Inactive = Inactif
+Enable or disable auto-skip = Activer ou désactiver le saut automatique (global)
+Configure skip ranges = Configurer les plages à passer
+In = Début
+Out = Fin
+Add range = Ajouter une plage
+Clear = Vider
+Drag directly on the bar to select a range = Glisse directement sur la barre pour sélectionner une plage
+Return to playback position = Revenir à la position de lecture
+Set start (defaults end to video end) = Définir le début (fin = fin de la vidéo par défaut)
+Set end (defaults start to video start) = Définir la fin (début = 00:00 par défaut)
+Add full-length range (drag handles to trim) = Ajouter une plage complète (glisse les poignées pour ajuster)
+Jump to start = Aller au début
+
+# Onglets d'aide et documentation
+Shortcuts = Raccourcis
+Guide = Guide
+Exit Fullscreen = Quitter le plein écran
+Drag files onto Playlist tab or button = Glisser des fichiers vers l'onglet ou le bouton Playlist
+Layouts & Fullscreen = Dispositions et plein écran
+Four layouts are available in the Layout menu: 2×2, Windowed, Overlay, and Fullscreen. = Quatre dispositions sont disponibles dans le menu Disposition : 2×2, Fenêtrée, Overlay et Plein écran.
+Cycle 2×2 → Windowed → Fullscreen = Boucler 2×2 → Fenêtrée → Plein écran
+Double-click toggles Fullscreen and returns to your starting view (2×2 or Windowed). Only F cycles 2×2 → Windowed → Fullscreen → 2×2. = Double-cliquer bascule en plein écran et revient à la vue d'origine (2×2 ou Fenêtrée). Seule la touche F boucle 2×2 → Fenêtrée → Plein écran → 2×2.
+In Fullscreen, move the mouse to the top edge to reveal the menu bar and to the bottom edge for playback controls. = En plein écran, déplace la souris vers le haut pour afficher le menu et vers le bas pour les contrôles.
+Playlist, Explorer & Drag-and-Drop = Playlist, Explorateur et glisser-déposer
+Clicking Playlist opens a side drawer (opaque in Windowed mode, semi-transparent in Fullscreen) with two split tabs: Playlist and Explorer. = Le bouton Playlist ouvre un panneau latéral (opaque en mode Fenêtrée, semi-transparent en Plein écran) avec deux onglets : Playlist et Explorateur.
+Drag files from Explorer or Library and drop them onto the Playlist tab or the Playlist button in the control bar to enqueue them. = Glisse des fichiers depuis l'Explorateur ou la Bibliothèque vers l'onglet Playlist ou le bouton Playlist pour les ajouter à la liste.
+The drawer open/closed state and the focus on the last played file are saved automatically between sessions. = L'état ouvert/fermé du panneau et le focus sur le dernier fichier lu sont conservés automatiquement entre les sessions.
+Shuffle Mode = Mode aléatoire
+Toggle the Shuffle / Sequential radio button next to Similar in the playlist header. = Utilise le bouton radio Aléatoire / Séquentiel à côté de Similaires dans l'en-tête de la playlist.
+When Shuffle is active, the next randomly chosen track blinks its number in orange so you know what plays next. = Quand le mode aléatoire est actif, le numéro du prochain fichier tiré clignote en orange.
+Skip Ranges (Intros & Outros) = Plages Skip (intros et génériques)
+Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video. = Clique sur Skip à gauche de Chapitres pour mettre en pause et ouvrir l'éditeur en bas de la vidéo.
+Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video). = Glisse directement sur la barre pour tracer une plage, ou utilise [ Début (jusqu'à la fin), Fin ] (depuis 00:00) ou + Ajouter une plage (vidéo entière).
+Skip ranges are shared automatically across similar episodes of the same series. = Les plages Skip sont partagées automatiquement entre les épisodes similaires d'une même série.

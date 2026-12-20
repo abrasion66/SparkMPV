@@ -176,7 +176,7 @@ impl OtherPane {
         }
     }
 
-    fn sync_from_mpv(&mut self, mpv: &Mpv, lang: &LangManager) {
+    pub fn sync_from_mpv(&mut self, mpv: &Mpv, lang: &LangManager) {
         let now = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
         if (now - self.last_sync_time).abs() < 0.25 && !self.last_path.is_empty() {
             return;
@@ -360,7 +360,7 @@ impl OtherPane {
         }
     }
 
-    fn set_subtitle(&mut self, mpv: &Mpv, id: i64) {
+    pub fn set_subtitle(&mut self, mpv: &Mpv, id: i64) {
         self.selected_sub_id = id;
         if id == 0 {
             let _ = mpv.set_property("sid", "no");
@@ -369,7 +369,7 @@ impl OtherPane {
         }
     }
 
-    fn set_audio(&mut self, mpv: &Mpv, id: i64) {
+    pub fn set_audio(&mut self, mpv: &Mpv, id: i64) {
         self.selected_audio_id = id;
         if id > 0 {
             let _ = mpv.set_property("aid", id);
@@ -378,7 +378,7 @@ impl OtherPane {
         }
     }
 
-    fn set_chapter(&mut self, mpv: &Mpv, index: i64) {
+    pub fn set_chapter(&mut self, mpv: &Mpv, index: i64) {
         self.current_chapter = index;
         let _ = mpv.set_property("chapter", index);
     }
@@ -509,11 +509,13 @@ impl OtherPane {
 
         let frame_resp = egui::Frame::new()
             .fill(fill_color)
-            .stroke(Stroke::new(border_width, border_color))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Vec2::new(10.0, 8.0))
+            .outer_margin(0.0)
             .show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
+                let inner_sz = ui.available_size();
+                ui.set_min_size(inner_sz);
+                ui.set_max_size(inner_sz);
                 let top_h = ui.available_height().max(60.0);
 
                 ui.allocate_ui(Vec2::new(ui.available_width(), top_h), |ui| {
@@ -667,7 +669,7 @@ impl OtherPane {
                                 ActiveTab::Subtitles => {
                                     if self.subtitles.is_empty() {
                                         ui.label(
-                                            RichText::new(lang.t("Disabled"))
+                                            RichText::new(lang.t("None"))
                                                 .size(11.5)
                                                 .color(text_muted()),
                                         );
@@ -677,7 +679,7 @@ impl OtherPane {
                                             self.selected_sub_id == 0,
                                             accent_cyan(),
                                             None,
-                                            &lang.t("Disabled"),
+                                            &lang.t("None"),
                                             None,
                                         ) {
                                             self.set_subtitle(mpv, 0);
@@ -800,6 +802,12 @@ impl OtherPane {
             });
 
         let rect = frame_resp.response.rect;
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(border_width, border_color),
+            egui::StrokeKind::Inside,
+        );
         ui.input(|i| {
             (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
                 && i.pointer.interact_pos().map_or(false, |p| rect.contains(p))

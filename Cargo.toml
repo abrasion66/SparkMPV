@@ -3,11 +3,12 @@ name = "spark-egui-player"
 version = "0.2.0-alpha"
 edition = "2024"
 authors = ["abrasion66"]
-description = "Fast, lightweight, keyboard-driven media player for Linux built with Rust, egui, and libmpv"
+description = "Fast, lightweight, keyboard-driven media player for Linux built with Rust, egui, and libmpv, with audio and tracker visualizers"
+license = "MIT"
 repository = "https://github.com/abrasion66/SparkMPV"
 homepage = "https://github.com/abrasion66/SparkMPV"
 readme = "README.md"
-keywords = ["mpv", "media-player", "video", "egui", "linux"]
+keywords = ["mpv", "media-player", "video", "audio", "tracker", "egui", "linux"]
 categories = ["multimedia::video", "multimedia::audio"]
 
 [[bin]]
@@ -19,6 +20,7 @@ eframe = { version = "0.38", features = ["glow", "default_fonts"] }
 libmpv2 = { version = "7.0", features = ["render"] }
 rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+zbus = "5.19"
 
 [profile.dev]
 opt-level = 1

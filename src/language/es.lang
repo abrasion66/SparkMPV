@@ -113,3 +113,50 @@ Spark (2×2 Grid) = Spark (cuadrícula 2×2)
 Media Player Classic = Media Player Classic
 Playlist = Lista
 Explorer = Explorador
+Shuffle = Aleatorio
+Sequential = Secuencial
+2×2 = 2×2
+Windowed = Ventana
+Overlay = Superposición
+Fullscreen = Pantalla completa
+
+# Rangos Skip
+Skip = Skip
+Skip ON = Skip ON
+Skip OFF = Skip OFF
+Active = Activo
+Inactive = Inactivo
+Enable or disable auto-skip = Activar o desactivar el salto automático (global)
+Configure skip ranges = Configurar rangos a omitir
+In = Inicio
+Out = Fin
+Add range = Añadir rango
+Clear = Vaciar
+Drag directly on the bar to select a range = Arrastra directamente sobre la barra para seleccionar un rango
+Return to playback position = Volver a la posición de reproducción
+Set start (defaults end to video end) = Fijar inicio (fin = final del vídeo por defecto)
+Set end (defaults start to video start) = Fijar fin (inicio = 00:00 por defecto)
+Add full-length range (drag handles to trim) = Añadir rango completo (arrastra los tiradores para ajustar)
+Jump to start = Ir al inicio
+
+# Pestañas de ayuda y documentación
+Shortcuts = Atajos
+Guide = Guía
+Exit Fullscreen = Salir de pantalla completa
+Drag files onto Playlist tab or button = Arrastrar archivos a la pestaña o botón Lista
+Layouts & Fullscreen = Diseños y pantalla completa
+Four layouts are available in the Layout menu: 2×2, Windowed, Overlay, and Fullscreen. = Hay cuatro diseños disponibles en el menú Diseño: 2×2, Ventana, Superposición y Pantalla completa.
+Cycle 2×2 → Windowed → Fullscreen = Alternar 2×2 → Ventana → Pantalla completa
+Double-click toggles Fullscreen and returns to your starting view (2×2 or Windowed). Only F cycles 2×2 → Windowed → Fullscreen → 2×2. = Doble clic alterna Pantalla completa y vuelve a tu vista inicial (2×2 o Ventana). Solo F recorre 2×2 → Ventana → Pantalla completa → 2×2.
+In Fullscreen, move the mouse to the top edge to reveal the menu bar and to the bottom edge for playback controls. = En pantalla completa, mueve el ratón al borde superior para mostrar el menú y al borde inferior para los controles.
+Playlist, Explorer & Drag-and-Drop = Lista, Explorador y arrastrar y soltar
+Clicking Playlist opens a side drawer (opaque in Windowed mode, semi-transparent in Fullscreen) with two split tabs: Playlist and Explorer. = Pulsar Lista abre un panel lateral (opaco en Ventana, semitransparente en Pantalla completa) con dos pestañas: Lista y Explorador.
+Drag files from Explorer or Library and drop them onto the Playlist tab or the Playlist button in the control bar to enqueue them. = Arrastra archivos desde el Explorador o la Biblioteca sobre la pestaña o botón Lista para añadirlos.
+The drawer open/closed state and the focus on the last played file are saved automatically between sessions. = El estado abierto/cerrado del panel y el foco en el último archivo reproducido se guardan automáticamente.
+Shuffle Mode = Modo aleatorio
+Toggle the Shuffle / Sequential radio button next to Similar in the playlist header. = Usa el botón de radio Aleatorio / Secuencial junto a Similares en el encabezado de la lista.
+When Shuffle is active, the next randomly chosen track blinks its number in orange so you know what plays next. = Cuando Aleatorio está activo, el número de la siguiente pista elegida parpadea en naranja.
+Skip Ranges (Intros & Outros) = Rangos Skip (intros y finales)
+Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video. = Pulsa Skip a la izquierda de Capítulos para pausar y abrir el editor en la parte inferior del vídeo.
+Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video). = Arrastra sobre la barra para crear un rango, o usa [ Inicio (hasta el fin), Fin ] (desde 00:00) o + Añadir rango (todo el vídeo).
+Skip ranges are shared automatically across similar episodes of the same series. = Los rangos Skip se comparten automáticamente entre los episodios similares de la misma serie.

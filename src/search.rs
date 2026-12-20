@@ -247,7 +247,12 @@ pub fn filtered_entries(&mut self, root: &Path) -> Option<Vec<DirEntryItem>> {
         Some(res)
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, root: &Path) -> (bool, bool) {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        root: &Path,
+        lang: &crate::lang::LangManager,
+    ) -> (bool, bool) {
         if !self.active {
             return (false, false);
         }
@@ -263,7 +268,7 @@ pub fn filtered_entries(&mut self, root: &Path) -> Option<Vec<DirEntryItem>> {
                     ui.label(RichText::new("🔍").size(11.5).color(accent_cyan()));
                     let te = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
-                            .hint_text("+expression -expression")
+                            .hint_text(lang.t("+expression -expression"))
                             .desired_width((ui.available_width() - 28.0).max(40.0))
                             .text_color(text_main()),
                     );
@@ -298,10 +303,16 @@ pub fn filtered_entries(&mut self, root: &Path) -> Option<Vec<DirEntryItem>> {
                     .map(|s| s.clone())
                     .unwrap_or((0, 0, String::new()));
                 let status = if total == 0 {
-                    "Counting files...".to_string()
+                    lang.t("Counting files...")
                 } else {
                     let remaining = total.saturating_sub(done);
-                    format!("Remaining: {} / {} - {}", remaining, total, current_name)
+                    format!(
+                        "{}: {} / {} - {}",
+                        lang.t("Remaining"),
+                        remaining,
+                        total,
+                        current_name
+                    )
                 };
                 ui.add(
                     egui::Label::new(

@@ -15,10 +15,11 @@ A fast, lightweight, and modern media player for Linux built in **Rust** with **
   1. **File Explorer & Virtual Library (`explorer.rs`, `library.rs` & `search.rs`)**: Quick access to mounted Linux volumes (`/proc/mounts`) and a unified **Library** virtual mount (`library.sav`) with **Audio / Video** toggle filters, keyboard navigation with position memory, inline renaming, safe deletion, and drag-and-drop.
   2. **Async Recursive Search (`search.rs`)**: Non-blocking search across directories or the entire Library supporting `+include`, `-exclude`, and wildcards (`*`, `?`), with a live countdown indicator for large drives.
   3. **Smart Playlist (`playlist.rs`)**: Direct or folder-based queuing, sorting, saved playback timestamps, session-wide **`Ctrl+Z`** undo for removals, and a **+ Similar** button to automatically detect and queue episodes from the same series or franchise.
-  4. **Video Player (`player.rs` & `fullscreen*.rs`)**: Double-click fullscreen toggle, live GPU `hwdec` selector, **MOD/XM/S3M/IT** tracker visualizer with BPM-synced 3D dot tunnel, rotating CD disc with embedded album art (`ffmpeg`), expanded window mode (`f`), and immersive fullscreen with overlay controls and playlist (`Ctrl + F`).
+  4. **Video Player (`player.rs` & `fullscreen*.rs`)**: Double-click fullscreen toggle, live GPU `hwdec` selector, **MOD/XM/S3M/IT** tracker visualizer with BPM-synced 3D dot tunnel, theme-matched bouncing ball and phosphor-trailed cube with unified directional lighting, rotating CD disc with embedded album art (`ffmpeg`) + oscilloscope waveform + note/Hz tuner, expanded window mode (`f`) with rotating title banner, and immersive fullscreen with overlay controls and playlist (`Ctrl + F`).
   5. **Tracks, Subtitles & Real-Time VU Meter (`other.rs` & `vu_meter.rs`)**: Audio track, subtitle, and chapter selection paired with a real-time audio analyzer (**Spectrum**, **Waveform**, and **Tuner** via PipeWire/PulseAudio PCM capture).
-- **Dynamic Top Bar (`menu.rs`)**: Displays the currently playing media title with a 3D horizontal rotation animation.
-- **External Translation System (`lang.rs`)**: Dynamically loads `.lang` files from the `language/` folder.
+- **Dynamic Top Bar (`menu.rs`)**: Displays the currently playing media title with a 3D horizontal rotation animation (also mirrored at the top of Expanded Window mode).
+- **MPRIS2 D-Bus Integration (`mpris.rs`)**: Exposes `org.mpris.MediaPlayer2.sparkmpv` via `zbus` so **Noctalia**, `playerctl`, Waybar, and desktop shells display live title, artist, album art, progress, and media controls.
+- **External Translation System (`lang.rs`)**: Dynamically loads `.lang` files from `src/language/` (or `language/`), including English (`default.lang`) and French (`fr.lang`).
 
 ## 📚 Unified Library Management (`library.rs`)
 
@@ -34,8 +35,11 @@ A fast, lightweight, and modern media player for Linux built in **Rust** with **
 | **Space** | Play / Pause |
 | **f** | Toggle Expanded Window / Fullscreen |
 | **Ctrl + F** | Fullscreen with overlay controls and playlist |
-| **Left / Right Arrow** | Folder navigation (Explorer) / Seek backward or forward |
-| **Up / Down Arrow** | Navigate in the active list |
+| **Left / Right Arrow** | Folder navigation (Explorer) / Seek backward or forward (accelerates 5 → 30 s in expanded/fullscreen) |
+| **Up / Down Arrow** | Navigate active list / Volume ±5% in expanded/fullscreen (TV-style green bars) |
+| **+ / -** *(main, AZERTY & numpad)* | Adjust playback speed ±0.1x (expanded/fullscreen) |
+| **0** *(main & numpad)* | Reset playback speed to 1.0x (expanded/fullscreen) |
+| **M** | Toggle mute with persistent TV-style `MUTE` badge (expanded/fullscreen) |
 | **Enter** | Open folder or start playback |
 | **S** | Open recursive search in Explorer (`+include -exclude`, `*`, `?`) |
 | **Delete** | Delete selected items in Explorer or Playlist |

@@ -1,21 +1,22 @@
 use crate::config::SavedTimestamp;
-use crate::controls::{ControlAction, ControlsPane};
+use crate::controls::{ControlAction, ControlsPane, TransportIcon};
 use crate::lang::LangManager;
+use crate::other::OtherPane;
 use crate::{
-    accent_cyan, accent_green, accent_purple, accent_red, bg_card, bg_dark, text_main, text_muted,
+    accent_cyan, accent_green, accent_orange, accent_purple, accent_red, bg_card, bg_dark,
+    text_main, text_muted,
 };
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Pos2, Rect, RichText, Stroke, Vec2};
 use libmpv2::Mpv;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy)]
-enum VectorIcon {
-    Prev,
-    Play,
-    Pause,
-    Stop,
-    Next,
-    ExitFullscreen,
+pub struct UnifiedBarOutcome {
+    pub action: Option<ControlAction>,
+    pub toggle_fullscreen: bool,
+    pub toggle_playlist: bool,
+    pub toggle_skip: bool,
+    pub dropped_on_playlist: bool,
+    pub seeked_to: Option<f64>,
 }
 
 pub struct FullscreenControls {
@@ -33,19 +34,11 @@ impl FullscreenControls {
         }
     }
 
-    fn format_time(seconds: f64) -> String {
-        let total = seconds.max(0.0) as u64;
-        let m = total / 60;
-        let s = total % 60;
-        format!("{:02}:{:02}", m, s)
-    }
-
-    fn draw_vector_button(
+    fn draw_exit_fullscreen_button(
         ui: &mut egui::Ui,
         size: Vec2,
         fill: Color32,
         icon_color: Color32,
-        icon: VectorIcon,
         tooltip: &str,
     ) -> bool {
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -72,136 +65,69 @@ impl FullscreenControls {
 
         let c = rect.center();
         let p = ui.painter();
-
-        match icon {
-            VectorIcon::Prev => {
-                p.rect_filled(
-                    Rect::from_center_size(Pos2::new(c.x - 4.5, c.y), Vec2::new(2.0, 10.0)),
-                    CornerRadius::ZERO,
-                    icon_color,
-                );
-                p.add(egui::Shape::convex_polygon(
-                    vec![
-                        Pos2::new(c.x + 5.0, c.y - 5.0),
-                        Pos2::new(c.x + 5.0, c.y + 5.0),
-                        Pos2::new(c.x - 2.5, c.y),
-                    ],
-                    icon_color,
-                    Stroke::NONE,
-                ));
-            }
-            VectorIcon::Play => {
-                p.add(egui::Shape::convex_polygon(
-                    vec![
-                        Pos2::new(c.x - 4.0, c.y - 6.0),
-                        Pos2::new(c.x - 4.0, c.y + 6.0),
-                        Pos2::new(c.x + 6.0, c.y),
-                    ],
-                    icon_color,
-                    Stroke::NONE,
-                ));
-            }
-            VectorIcon::Pause => {
-                p.rect_filled(
-                    Rect::from_center_size(Pos2::new(c.x - 3.2, c.y), Vec2::new(3.0, 11.0)),
-                    CornerRadius::same(1),
-                    icon_color,
-                );
-                p.rect_filled(
-                    Rect::from_center_size(Pos2::new(c.x + 3.2, c.y), Vec2::new(3.0, 11.0)),
-                    CornerRadius::same(1),
-                    icon_color,
-                );
-            }
-            VectorIcon::Stop => {
-                p.rect_filled(
-                    Rect::from_center_size(c, Vec2::new(9.5, 9.5)),
-                    CornerRadius::same(1),
-                    icon_color,
-                );
-            }
-            VectorIcon::Next => {
-                p.add(egui::Shape::convex_polygon(
-                    vec![
-                        Pos2::new(c.x - 5.0, c.y - 5.0),
-                        Pos2::new(c.x - 5.0, c.y + 5.0),
-                        Pos2::new(c.x + 2.5, c.y),
-                    ],
-                    icon_color,
-                    Stroke::NONE,
-                ));
-                p.rect_filled(
-                    Rect::from_center_size(Pos2::new(c.x + 4.5, c.y), Vec2::new(2.0, 10.0)),
-                    CornerRadius::ZERO,
-                    icon_color,
-                );
-            }
-            VectorIcon::ExitFullscreen => {
-                let s = 4.5;
-                let arm = 3.0;
-                let st = Stroke::new(1.6_f32, icon_color);
-                // Top-left inward
-                p.line_segment(
-                    [
-                        Pos2::new(c.x - s, c.y - s + arm),
-                        Pos2::new(c.x - s + arm, c.y - s + arm),
-                    ],
-                    st,
-                );
-                p.line_segment(
-                    [
-                        Pos2::new(c.x - s + arm, c.y - s),
-                        Pos2::new(c.x - s + arm, c.y - s + arm),
-                    ],
-                    st,
-                );
-                // Top-right inward
-                p.line_segment(
-                    [
-                        Pos2::new(c.x + s, c.y - s + arm),
-                        Pos2::new(c.x + s - arm, c.y - s + arm),
-                    ],
-                    st,
-                );
-                p.line_segment(
-                    [
-                        Pos2::new(c.x + s - arm, c.y - s),
-                        Pos2::new(c.x + s - arm, c.y - s + arm),
-                    ],
-                    st,
-                );
-                // Bottom-left inward
-                p.line_segment(
-                    [
-                        Pos2::new(c.x - s, c.y + s - arm),
-                        Pos2::new(c.x - s + arm, c.y + s - arm),
-                    ],
-                    st,
-                );
-                p.line_segment(
-                    [
-                        Pos2::new(c.x - s + arm, c.y + s),
-                        Pos2::new(c.x - s + arm, c.y + s - arm),
-                    ],
-                    st,
-                );
-                // Bottom-right inward
-                p.line_segment(
-                    [
-                        Pos2::new(c.x + s, c.y + s - arm),
-                        Pos2::new(c.x + s - arm, c.y + s - arm),
-                    ],
-                    st,
-                );
-                p.line_segment(
-                    [
-                        Pos2::new(c.x + s - arm, c.y + s),
-                        Pos2::new(c.x + s - arm, c.y + s - arm),
-                    ],
-                    st,
-                );
-            }
-        }
+        let s = 4.5;
+        let arm = 3.0;
+        let st = Stroke::new(1.6_f32, icon_color);
+        // Top-left inward
+        p.line_segment(
+            [
+                Pos2::new(c.x - s, c.y - s + arm),
+                Pos2::new(c.x - s + arm, c.y - s + arm),
+            ],
+            st,
+        );
+        p.line_segment(
+            [
+                Pos2::new(c.x - s + arm, c.y - s),
+                Pos2::new(c.x - s + arm, c.y - s + arm),
+            ],
+            st,
+        );
+        // Top-right inward
+        p.line_segment(
+            [
+                Pos2::new(c.x + s, c.y - s + arm),
+                Pos2::new(c.x + s - arm, c.y - s + arm),
+            ],
+            st,
+        );
+        p.line_segment(
+            [
+                Pos2::new(c.x + s - arm, c.y - s),
+                Pos2::new(c.x + s - arm, c.y - s + arm),
+            ],
+            st,
+        );
+        // Bottom-left inward
+        p.line_segment(
+            [
+                Pos2::new(c.x - s, c.y + s - arm),
+                Pos2::new(c.x - s + arm, c.y + s - arm),
+            ],
+            st,
+        );
+        p.line_segment(
+            [
+                Pos2::new(c.x - s + arm, c.y + s),
+                Pos2::new(c.x - s + arm, c.y + s - arm),
+            ],
+            st,
+        );
+        // Bottom-right inward
+        p.line_segment(
+            [
+                Pos2::new(c.x + s, c.y + s - arm),
+                Pos2::new(c.x + s - arm, c.y + s - arm),
+            ],
+            st,
+        );
+        p.line_segment(
+            [
+                Pos2::new(c.x + s - arm, c.y + s),
+                Pos2::new(c.x + s - arm, c.y + s - arm),
+            ],
+            st,
+        );
 
         if !tooltip.is_empty() {
             resp.on_hover_text(tooltip).clicked()
@@ -210,75 +136,458 @@ impl FullscreenControls {
         }
     }
 
-    fn draw_progress_bar(
+    /// Unified control bar shared by Classic windowed and Fullscreen views.
+    /// Does NOT affect the minimal 2x2 SparkGrid view (`ControlsPane::ui`).
+    /// No `Playing` status readout or filename is rendered in this bar.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_unified_bar(
         ui: &mut egui::Ui,
-        width: f32,
-        pos: f64,
-        dur: f64,
+        mpv: &Mpv,
+        controls: &mut ControlsPane,
+        other: &mut OtherPane,
         is_playing: bool,
-    ) -> Option<f64> {
-        let (rect, resp) =
-            ui.allocate_exact_size(Vec2::new(width, 20.0), egui::Sense::click_and_drag());
-        let ratio = if dur > 0.0 {
-            (pos / dur).clamp(0.0, 1.0) as f32
-        } else {
-            0.0
+        is_paused: bool,
+        preview_ts: Option<SavedTimestamp>,
+        playlist_visible: bool,
+        is_dragging_files: bool,
+        in_fullscreen: bool,
+        skip_ranges: &[(f64, f64)],
+        skip_active: bool,
+        skip_open: bool,
+        lang: &LangManager,
+    ) -> UnifiedBarOutcome {
+        let mut outcome = UnifiedBarOutcome {
+            action: None,
+            toggle_fullscreen: false,
+            toggle_playlist: false,
+            toggle_skip: false,
+            dropped_on_playlist: false,
+            seeked_to: None,
         };
 
-        let track_h = 6.0;
-        let track_rect = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), track_h));
-        let p = ui.painter();
-
-        // Fond de piste
-        p.rect_filled(
-            track_rect,
-            CornerRadius::same(3),
-            Color32::from_rgb(52, 57, 78),
-        );
-
-        // Remplissage de progression
-        if ratio > 0.0 {
-            let filled_w = track_rect.width() * ratio;
-            let filled_rect = Rect::from_min_size(track_rect.min, Vec2::new(filled_w, track_h));
-            let fill_col = if is_playing {
-                accent_cyan()
+        let (pos, dur) = if is_playing {
+            let p: f64 = mpv.get_property("time-pos").unwrap_or(0.0);
+            let d: f64 = mpv.get_property("duration").unwrap_or(0.0);
+            if p == 0.0 && d == 0.0 {
+                preview_ts.map(|ts| (ts.pos, ts.duration)).unwrap_or((0.0, 0.0))
             } else {
-                accent_purple()
-            };
-            p.rect_filled(filled_rect, CornerRadius::same(3), fill_col);
-        }
-
-        // Curseur circulaire
-        let knob_x = track_rect.left() + track_rect.width() * ratio;
-        let knob_center = Pos2::new(knob_x, rect.center().y);
-        let knob_radius = if resp.hovered() || resp.dragged() {
-            7.0
+                (p, d)
+            }
         } else {
-            5.5
+            preview_ts.map(|ts| (ts.pos, ts.duration)).unwrap_or((0.0, 0.0))
         };
-        p.circle_filled(knob_center, knob_radius, text_main());
-        p.circle_stroke(
-            knob_center,
-            knob_radius,
-            Stroke::new(1.5_f32, accent_purple()),
-        );
 
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
+        ui.vertical(|ui| {
+            // Row 1: Full-width seek bar with optional Skip range bands
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(ControlsPane::format_time(pos))
+                        .size(11.0)
+                        .color(accent_cyan())
+                        .monospace(),
+                );
 
-        if (resp.clicked() || resp.dragged())
-            && dur > 0.0
-            && let Some(pointer_pos) = resp.interact_pointer_pos()
-        {
-            let click_ratio =
-                ((pointer_pos.x - track_rect.left()) / track_rect.width()).clamp(0.0, 1.0) as f64;
-            return Some(click_ratio * dur);
-        }
-        None
+                let dur_reserve = if dur >= 3600.0 { 66.0 } else { 48.0 };
+                let bar_w = (ui.available_width() - dur_reserve - 8.0).max(80.0);
+                if let Some(new_pos) = ControlsPane::draw_progress_bar_with_skips(
+                    ui,
+                    bar_w,
+                    pos,
+                    dur,
+                    is_playing,
+                    skip_ranges,
+                    skip_active,
+                ) {
+                    let _ = mpv.set_property("time-pos", new_pos);
+                    outcome.seeked_to = Some(new_pos);
+                }
+
+                ui.label(
+                    RichText::new(ControlsPane::format_time(dur))
+                        .size(11.0)
+                        .color(text_muted())
+                        .monospace(),
+                );
+            });
+
+            ui.add_space(4.0);
+
+            // Row 2: Transport (left) + Skip / Chapters / Audio / Subtitles | Speed / Mute+Vol / Playlist / Fullscreen (right)
+            ui.horizontal(|ui| {
+                let btn_bg = bg_card();
+                if ControlsPane::draw_transport_button(
+                    ui,
+                    Vec2::new(32.0, 26.0),
+                    TransportIcon::Prev,
+                    btn_bg,
+                    text_main(),
+                ) {
+                    outcome.action = Some(ControlAction::Prev);
+                }
+
+                let (play_icon, play_bg) = if is_playing && !is_paused {
+                    (TransportIcon::Pause, accent_purple())
+                } else {
+                    (TransportIcon::Play, accent_green())
+                };
+                if ControlsPane::draw_transport_button(
+                    ui,
+                    Vec2::new(40.0, 26.0),
+                    play_icon,
+                    play_bg,
+                    bg_dark(),
+                ) {
+                    outcome.action = Some(ControlAction::TogglePause);
+                }
+
+                if ControlsPane::draw_transport_button(
+                    ui,
+                    Vec2::new(32.0, 26.0),
+                    TransportIcon::Stop,
+                    btn_bg,
+                    accent_red(),
+                ) {
+                    outcome.action = Some(ControlAction::Stop);
+                }
+
+                if ControlsPane::draw_transport_button(
+                    ui,
+                    Vec2::new(32.0, 26.0),
+                    TransportIcon::Next,
+                    btn_bg,
+                    text_main(),
+                ) {
+                    outcome.action = Some(ControlAction::Next);
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Rightmost: Fullscreen / Exit Fullscreen button
+                    if in_fullscreen {
+                        if Self::draw_exit_fullscreen_button(
+                            ui,
+                            Vec2::new(28.0, 24.0),
+                            btn_bg,
+                            accent_cyan(),
+                            &lang.t("Exit Fullscreen (f)"),
+                        ) {
+                            outcome.toggle_fullscreen = true;
+                        }
+                    } else if ControlsPane::draw_transport_button(
+                        ui,
+                        Vec2::new(28.0, 24.0),
+                        TransportIcon::Fullscreen,
+                        btn_bg,
+                        accent_cyan(),
+                    ) {
+                        outcome.toggle_fullscreen = true;
+                    }
+
+                    ui.add_space(4.0);
+
+                    // Playlist toggle button (between Volume and Fullscreen), also accepts drops from Explorer
+                    let pl_label = lang.entry("Playlist").label;
+                    let pl_btn = egui::Button::new(
+                        RichText::new(pl_label)
+                            .size(11.0)
+                            .color(if playlist_visible {
+                                bg_dark()
+                            } else {
+                                text_main()
+                            })
+                            .strong(),
+                    )
+                    .fill(if playlist_visible {
+                        accent_purple()
+                    } else {
+                        btn_bg
+                    })
+                    .corner_radius(CornerRadius::same(4));
+                    let pl_resp = ui
+                        .add_sized(Vec2::new(0.0, 24.0), pl_btn)
+                        .on_hover_text(lang.t("Playlist (p)"))
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    let pl_drop_hover = is_dragging_files
+                        && ui.input(|i| {
+                            i.pointer
+                                .hover_pos()
+                                .or_else(|| i.pointer.interact_pos())
+                                .or_else(|| i.pointer.latest_pos())
+                                .is_some_and(|p| pl_resp.rect.contains(p))
+                        });
+                    if pl_drop_hover {
+                        let g = accent_green();
+                        ui.painter().rect_filled(
+                            pl_resp.rect,
+                            CornerRadius::same(4),
+                            Color32::from_rgba_unmultiplied(g.r(), g.g(), g.b(), 75),
+                        );
+                        ui.painter().rect_stroke(
+                            pl_resp.rect,
+                            CornerRadius::same(4),
+                            Stroke::new(2.0_f32, g),
+                            egui::StrokeKind::Inside,
+                        );
+                        if ui.input(|i| i.pointer.primary_released()) {
+                            outcome.dropped_on_playlist = true;
+                        }
+                    } else if pl_resp.clicked() {
+                        outcome.toggle_playlist = true;
+                    }
+
+                    ui.add_space(6.0);
+
+                    // Volume slider + Mute button
+                    let vol_w = 84.0;
+                    let (v_rect, v_resp) = ui.allocate_exact_size(
+                        Vec2::new(vol_w, 18.0),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if v_resp.hovered() {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    }
+                    let v_track =
+                        Rect::from_center_size(v_rect.center(), Vec2::new(v_rect.width(), 6.0));
+                    let vp = ui.painter();
+                    vp.rect_filled(v_track, CornerRadius::same(3), bg_dark());
+                    vp.rect_stroke(
+                        v_track,
+                        CornerRadius::same(3),
+                        Stroke::new(1.0_f32, Color32::from_rgb(56, 61, 84)),
+                        egui::StrokeKind::Inside,
+                    );
+                    let v_ratio = (controls.volume / 100.0).clamp(0.0, 1.0) as f32;
+                    let v_fill_w = v_track.width() * v_ratio;
+                    if v_fill_w > 0.5 {
+                        vp.rect_filled(
+                            Rect::from_min_size(v_track.min, Vec2::new(v_fill_w, 6.0)),
+                            CornerRadius::same(3),
+                            if is_playing {
+                                accent_cyan()
+                            } else {
+                                accent_purple()
+                            },
+                        );
+                    }
+                    let v_knob = Pos2::new(v_track.left() + v_fill_w, v_rect.center().y);
+                    let v_rad = if v_resp.hovered() || v_resp.dragged() {
+                        6.5
+                    } else {
+                        5.2
+                    };
+                    vp.circle_filled(v_knob, v_rad, text_main());
+                    vp.circle_stroke(v_knob, v_rad, Stroke::new(1.5_f32, accent_purple()));
+                    if (v_resp.clicked() || v_resp.dragged())
+                        && let Some(ptr) = v_resp.interact_pointer_pos()
+                    {
+                        let t = ((ptr.x - v_track.left()) / v_track.width()).clamp(0.0, 1.0) as f64;
+                        controls.volume = (t * 100.0).round();
+                        if controls.volume > 0.0 {
+                            controls.prev_volume = controls.volume;
+                            let _ = mpv.set_property("mute", false);
+                        }
+                        let _ = mpv.set_property("volume", controls.volume);
+                    }
+
+                    let is_muted = controls.volume <= 0.01;
+                    if ControlsPane::draw_transport_button(
+                        ui,
+                        Vec2::new(26.0, 24.0),
+                        TransportIcon::Speaker { muted: is_muted },
+                        btn_bg,
+                        if is_muted {
+                            accent_red()
+                        } else {
+                            accent_cyan()
+                        },
+                    ) {
+                        if is_muted {
+                            controls.volume = if controls.prev_volume > 1.0 {
+                                controls.prev_volume
+                            } else {
+                                80.0
+                            };
+                            let _ = mpv.set_property("mute", false);
+                        } else {
+                            controls.prev_volume = controls.volume;
+                            controls.volume = 0.0;
+                            let _ = mpv.set_property("mute", true);
+                        }
+                        let _ = mpv.set_property("volume", controls.volume);
+                    }
+
+                    ui.add_space(6.0);
+                    ControlsPane::draw_speed_control(ui, mpv, btn_bg);
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    // Visual left-to-right order: Chapters Audio Subtitles | Speed Mute Vol Playlist Fullscreen
+                    // Direct Subtitles dropdown
+                    let sub_label = lang.entry("Subtitles").label;
+                    ui.menu_button(
+                        RichText::new(sub_label)
+                            .size(11.0)
+                            .color(accent_cyan())
+                            .strong(),
+                        |ui| {
+                            ui.set_min_width(180.0);
+                            if other.subtitles.is_empty() {
+                                ui.label(
+                                    RichText::new(lang.entry("None").label)
+                                        .size(11.5)
+                                        .color(text_muted()),
+                                );
+                            } else {
+                                let none_lbl = lang.entry("None").label;
+                                if ui
+                                    .selectable_label(other.selected_sub_id == 0, none_lbl)
+                                    .clicked()
+                                {
+                                    other.set_subtitle(mpv, 0);
+                                    ui.close();
+                                }
+                                ui.separator();
+                                let mut picked: Option<i64> = None;
+                                for s in &other.subtitles {
+                                    let selected = other.selected_sub_id == s.id;
+                                    let label = format!("[{}] {}", s.lang, s.title);
+                                    if ui.selectable_label(selected, label).clicked() {
+                                        picked = Some(s.id);
+                                        ui.close();
+                                    }
+                                }
+                                if let Some(id) = picked {
+                                    other.set_subtitle(mpv, id);
+                                }
+                            }
+                        },
+                    );
+
+                    // Direct Audio track dropdown
+                    let aud_label = lang.entry("Audio").label;
+                    ui.menu_button(
+                        RichText::new(aud_label)
+                            .size(11.0)
+                            .color(accent_green())
+                            .strong(),
+                        |ui| {
+                            ui.set_min_width(190.0);
+                            if other.audio_tracks.is_empty() {
+                                ui.label(
+                                    RichText::new(lang.entry("None").label)
+                                        .size(11.5)
+                                        .color(text_muted()),
+                                );
+                            } else {
+                                let mut picked: Option<i64> = None;
+                                for a in &other.audio_tracks {
+                                    let selected = other.selected_audio_id == a.id;
+                                    let label = if a.extra.is_empty() {
+                                        format!("[{}] {}", a.lang, a.title)
+                                    } else {
+                                        format!("[{}] {} ({})", a.lang, a.title, a.extra)
+                                    };
+                                    if ui.selectable_label(selected, label).clicked() {
+                                        picked = Some(a.id);
+                                        ui.close();
+                                    }
+                                }
+                                if let Some(id) = picked {
+                                    other.set_audio(mpv, id);
+                                }
+                            }
+                        },
+                    );
+
+                    // Direct Chapters dropdown
+                    let ch_label = lang.entry("Chapters").label;
+                    ui.menu_button(
+                        RichText::new(ch_label)
+                            .size(11.0)
+                            .color(accent_purple())
+                            .strong(),
+                        |ui| {
+                            ui.set_min_width(180.0);
+                            if other.chapters.is_empty() {
+                                ui.label(
+                                    RichText::new(lang.entry("None").label)
+                                        .size(11.5)
+                                        .color(text_muted()),
+                                );
+                            } else {
+                                let mut picked: Option<i64> = None;
+                                for ch in &other.chapters {
+                                    let selected = other.current_chapter == ch.index;
+                                    let label = format!(
+                                        "{:02}  {}  ({})",
+                                        ch.index + 1,
+                                        ch.title,
+                                        ControlsPane::format_time(ch.time_sec)
+                                    );
+                                    if ui.selectable_label(selected, label).clicked() {
+                                        picked = Some(ch.index);
+                                        ui.close();
+                                    }
+                                }
+                                if let Some(idx) = picked {
+                                    other.set_chapter(mpv, idx);
+                                }
+                            }
+                        },
+                    );
+                    // Skip ranges button (to the left of Chapters) — displays Skip ON / Skip OFF
+                    ui.add_space(4.0);
+                    let skip_lbl = if skip_active {
+                        lang.entry("Skip ON").label
+                    } else {
+                        lang.entry("Skip OFF").label
+                    };
+                    let skip_fg = if skip_open {
+                        bg_dark()
+                    } else if skip_active {
+                        accent_orange()
+                    } else {
+                        text_muted()
+                    };
+                    let skip_fill = if skip_open {
+                        if skip_active {
+                            accent_orange()
+                        } else {
+                            accent_orange().linear_multiply(0.75)
+                        }
+                    } else if skip_active {
+                        accent_orange().linear_multiply(0.24)
+                    } else {
+                        btn_bg
+                    };
+                    let mut skip_btn = egui::Button::new(
+                        RichText::new(skip_lbl).size(11.0).color(skip_fg).strong(),
+                    )
+                    .fill(skip_fill)
+                    .corner_radius(CornerRadius::same(4));
+                    if skip_active && !skip_open {
+                        skip_btn = skip_btn.stroke(Stroke::new(
+                            1.0_f32,
+                            accent_orange().linear_multiply(0.65),
+                        ));
+                    }
+                    if ui
+                        .add_sized(Vec2::new(0.0, 24.0), skip_btn)
+                        .on_hover_text(lang.entry("Configure skip ranges").label)
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        outcome.toggle_skip = true;
+                    }
+                });
+            });
+        });
+
+        outcome
     }
 
-    /// Retourne `(Option<ControlAction>, exit_fullscreen_clicked, toggle_playlist_clicked)`
+    /// Floating auto-hide overlay wrapper for Fullscreen view.
     #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
@@ -286,19 +595,19 @@ impl FullscreenControls {
         screen_rect: Rect,
         mpv: &Mpv,
         controls: &mut ControlsPane,
-        title: &str,
+        other: &mut OtherPane,
         is_playing: bool,
         is_paused: bool,
         preview_ts: Option<SavedTimestamp>,
         playlist_visible: bool,
         playlist_hovered: bool,
+        is_dragging_files: bool,
+        skip_ranges: &[(f64, f64)],
+        skip_active: bool,
+        skip_open: bool,
         lang: &LangManager,
-    ) -> (Option<ControlAction>, bool, bool) {
-        let mut action = None;
-        let mut exit_fs = false;
-        let mut toggle_playlist = false;
-
-        let bar_height = 68.0;
+    ) -> UnifiedBarOutcome {
+        let bar_height = 74.0;
         let margin_h = 24.0;
         let margin_bottom = 18.0;
         let bar_rect = Rect::from_min_max(
@@ -312,6 +621,7 @@ impl FullscreenControls {
             ),
         );
 
+        let popup_open = egui::Popup::is_any_open(ui.ctx());
         let pointer_pos = ui.input(|i| i.pointer.hover_pos());
         let pointer_moved = match (pointer_pos, self.last_mouse_pos) {
             (Some(curr), Some(prev)) => curr.distance(prev) > 1.5,
@@ -323,21 +633,47 @@ impl FullscreenControls {
         }
 
         let hovering_controls = pointer_pos.map(|p| bar_rect.contains(p)).unwrap_or(false);
-        if pointer_moved || hovering_controls || playlist_hovered {
+        if pointer_moved
+            || hovering_controls
+            || playlist_hovered
+            || popup_open
+            || is_dragging_files
+            || skip_open
+        {
             self.last_activity = Instant::now();
         }
 
         let visible = self.last_activity.elapsed() < Duration::from_millis(2500)
             || hovering_controls
-            || playlist_hovered;
+            || playlist_hovered
+            || popup_open
+            || is_dragging_files
+            || skip_open;
         self.controls_visible = visible;
 
         if !visible {
             ui.ctx().set_cursor_icon(CursorIcon::None);
-            return (None, false, false);
+            return UnifiedBarOutcome {
+                action: None,
+                toggle_fullscreen: false,
+                toggle_playlist: false,
+                toggle_skip: false,
+                dropped_on_playlist: false,
+                seeked_to: None,
+            };
         }
 
+        other.sync_from_mpv(mpv, lang);
         ui.ctx().request_repaint_after(Duration::from_millis(120));
+
+        let mut outcome = UnifiedBarOutcome {
+            action: None,
+            toggle_fullscreen: false,
+            toggle_playlist: false,
+            toggle_skip: false,
+            dropped_on_playlist: false,
+            seeked_to: None,
+        };
 
         egui::Area::new(egui::Id::unique("fullscreen_overlay_controls"))
             .order(egui::Order::Foreground)
@@ -352,178 +688,25 @@ impl FullscreenControls {
                     .stroke(Stroke::new(1.0_f32, accent_purple().linear_multiply(0.55)))
                     .inner_margin(Vec2::new(14.0, 8.0))
                     .show(ui, |ui| {
-                        let (pos, dur) = if is_playing {
-                            (
-                                mpv.get_property::<f64>("time-pos").unwrap_or(0.0),
-                                mpv.get_property::<f64>("duration").unwrap_or(0.0),
-                            )
-                        } else if let Some(ts) = preview_ts {
-                            (ts.pos, ts.duration)
-                        } else {
-                            (0.0, 0.0)
-                        };
-
-                        // Ligne 1 : Temps + Barre de progression + Durée
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(Self::format_time(pos))
-                                    .size(11.0)
-                                    .color(accent_cyan())
-                                    .monospace(),
-                            );
-
-                            let slider_w = (ui.available_width() - 52.0).max(60.0);
-                            if let Some(new_pos) =
-                                Self::draw_progress_bar(ui, slider_w, pos, dur, is_playing)
-                                && is_playing
-                                && dur > 0.0
-                            {
-                                let _ = mpv.set_property("time-pos", new_pos);
-                            }
-
-                            ui.label(
-                                RichText::new(Self::format_time(dur))
-                                    .size(11.0)
-                                    .color(text_muted())
-                                    .monospace(),
-                            );
-                        });
-
-                        ui.add_space(4.0);
-
-                        // Ligne 2 : Boutons de transport + Titre + Bouton Playlist + Volume + Sortie
-                        ui.horizontal(|ui| {
-                            if Self::draw_vector_button(
-                                ui,
-                                Vec2::new(30.0, 24.0),
-                                bg_card(),
-                                text_main(),
-                                VectorIcon::Prev,
-                                "",
-                            ) {
-                                action = Some(ControlAction::Prev);
-                            }
-
-                            let (play_icon, col) = if is_playing && !is_paused {
-                                (VectorIcon::Pause, accent_purple())
-                            } else {
-                                (VectorIcon::Play, accent_green())
-                            };
-                            if Self::draw_vector_button(
-                                ui,
-                                Vec2::new(38.0, 24.0),
-                                col,
-                                bg_dark(),
-                                play_icon,
-                                "",
-                            ) {
-                                action = Some(ControlAction::TogglePause);
-                            }
-
-                            if Self::draw_vector_button(
-                                ui,
-                                Vec2::new(30.0, 24.0),
-                                bg_card(),
-                                accent_red(),
-                                VectorIcon::Stop,
-                                "",
-                            ) {
-                                action = Some(ControlAction::Stop);
-                            }
-
-                            if Self::draw_vector_button(
-                                ui,
-                                Vec2::new(30.0, 24.0),
-                                bg_card(),
-                                text_main(),
-                                VectorIcon::Next,
-                                "",
-                            ) {
-                                action = Some(ControlAction::Next);
-                            }
-
-                            ui.add_space(10.0);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(title).size(12.5).strong().color(text_main()),
-                                )
-                                .truncate(),
-                            );
-
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if Self::draw_vector_button(
-                                        ui,
-                                        Vec2::new(30.0, 24.0),
-                                        bg_card(),
-                                        accent_cyan(),
-                                        VectorIcon::ExitFullscreen,
-                                        &lang.t("Exit Fullscreen (f)"),
-                                    ) {
-                                        exit_fs = true;
-                                    }
-
-                                    ui.add_space(6.0);
-
-                                    // Bouton d'activation / désactivation de la playlist overlay
-                                    let pl_label = lang.t("Playlist (p)");
-                                    let pl_btn = if playlist_visible {
-                                        egui::Button::new(
-                                            RichText::new(&pl_label)
-                                                .size(11.0)
-                                                .strong()
-                                                .color(bg_dark()),
-                                        )
-                                        .fill(accent_purple())
-                                    } else {
-                                        egui::Button::new(
-                                            RichText::new(&pl_label)
-                                                .size(11.0)
-                                                .color(accent_purple()),
-                                        )
-                                        .fill(bg_card())
-                                    };
-                                    if ui
-                                        .add_sized([92.0, 24.0], pl_btn)
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
-                                        toggle_playlist = true;
-                                    }
-
-                                    ui.add_space(8.0);
-
-                                    ui.style_mut().spacing.slider_width = 75.0;
-                                    if ui
-                                        .add(
-                                            egui::Slider::new(&mut controls.volume, 0.0..=100.0)
-                                                .show_value(false),
-                                        )
-                                        .changed()
-                                    {
-                                        let _ = mpv.set_property("volume", controls.volume);
-                                    }
-                                    let vol_tag = if controls.volume == 0.0 {
-                                        "MUTE"
-                                    } else {
-                                        "VOL"
-                                    };
-                                    ui.label(
-                                        RichText::new(vol_tag)
-                                            .size(10.0)
-                                            .strong()
-                                            .color(accent_cyan())
-                                            .monospace(),
-                                    );
-                                    ui.add_space(8.0);
-                                    ControlsPane::draw_speed_control(ui, mpv, bg_card());
-                                },
-                            );
-                        });
+                        outcome = Self::draw_unified_bar(
+                            ui,
+                            mpv,
+                            controls,
+                            other,
+                            is_playing,
+                            is_paused,
+                            preview_ts,
+                            playlist_visible,
+                            is_dragging_files,
+                            true,
+                            skip_ranges,
+                            skip_active,
+                            skip_open,
+                            lang,
+                        );
                     });
             });
 
-        (action, exit_fs, toggle_playlist)
+        outcome
     }
 }

@@ -1,34 +1,32 @@
-use eframe::egui::{self, Key, Rect};
+use eframe::egui::{self, Key};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
-    /// Grille normale à 4 fenêtres
+    /// Normal layout (2×2 SparkGrid or Classic windowed)
     Normal,
-    /// 1er appui sur F : vidéo élargie sur toute la fenêtre
-    WindowExpanded,
-    /// 2e appui sur F : plein écran sans bordure
+    /// Borderless fullscreen with unified Classic controls & hover menu
     Fullscreen,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FullscreenKeyAction {
+    CycleNext,
+    ExitFullscreen,
 }
 
 pub struct FullscreenState {
     pub mode: ViewMode,
-    pub video_rect: Option<Rect>,
 }
 
 impl FullscreenState {
     pub fn new() -> Self {
         Self {
             mode: ViewMode::Normal,
-            video_rect: None,
         }
     }
 
-    pub fn is_video_only(&self) -> bool {
-        matches!(self.mode, ViewMode::WindowExpanded | ViewMode::Fullscreen)
-    }
-
-    pub fn set_video_rect(&mut self, rect: Rect) {
-        self.video_rect = Some(rect);
+    pub fn is_fullscreen(&self) -> bool {
+        self.mode == ViewMode::Fullscreen
     }
 
     pub fn set_mode(&mut self, ctx: &egui::Context, next: ViewMode) {
@@ -44,31 +42,20 @@ impl FullscreenState {
         }
     }
 
-    /// Cycle à 3 étapes avec F ou f (sans modificateur Shift/Ctrl/Alt) :
-    /// Normal -> WindowExpanded -> Fullscreen -> Normal
-    /// Échap revient directement en mode Normal.
-    pub fn handle_keyboard(&mut self, ui: &mut egui::Ui) -> bool {
-        let mut next_mode = None;
+    /// Reads `F` (cycle 2×2 → Windowed → Fullscreen → 2×2) and `Esc` (exit Fullscreen).
+    pub fn handle_keyboard(&mut self, ui: &mut egui::Ui) -> Option<FullscreenKeyAction> {
+        let mut action = None;
 
         ui.input_mut(|i| {
-            if self.is_video_only() && i.consume_key(egui::Modifiers::NONE, Key::Escape) {
-                next_mode = Some(ViewMode::Normal);
+            if self.is_fullscreen() && i.consume_key(egui::Modifiers::NONE, Key::Escape) {
+                action = Some(FullscreenKeyAction::ExitFullscreen);
                 return;
             }
             if i.consume_key(egui::Modifiers::NONE, Key::F) {
-                let next = match self.mode {
-                    ViewMode::Normal => ViewMode::WindowExpanded,
-                    ViewMode::WindowExpanded => ViewMode::Fullscreen,
-                    ViewMode::Fullscreen => ViewMode::Normal,
-                };
-                next_mode = Some(next);
+                action = Some(FullscreenKeyAction::CycleNext);
             }
         });
 
-        if let Some(next) = next_mode {
-            self.set_mode(ui.ctx(), next);
-            return true;
-        }
-        false
+        action
     }
 }

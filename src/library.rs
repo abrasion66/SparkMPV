@@ -52,7 +52,7 @@ impl LibraryWindow {
         Self { open: false, dirs, browse_dir: lib_mount }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, lang: &crate::lang::LangManager) {
         if !self.open { return; }
         let modal = egui::Modal::new(egui::Id::unique("library_modal"))
             .backdrop_color(Color32::from_black_alpha(175))
@@ -65,23 +65,23 @@ impl LibraryWindow {
             )
             .show(ui.ctx(), |ui| {
                 ui.set_min_width(420.0);
-                ui.label(RichText::new("Library").size(18.0).color(accent_cyan()).strong());
+                ui.label(RichText::new(lang.t("Library")).size(18.0).color(accent_cyan()).strong());
                 ui.separator();
-                self.render_body(ui);
+                self.render_body(ui, lang);
             });
         if modal.should_close() {
             self.open = false;
         }
     }
 
-    fn render_body(&mut self, ui: &mut egui::Ui) {
+    fn render_body(&mut self, ui: &mut egui::Ui, lang: &crate::lang::LangManager) {
         ui.horizontal_wrapped(|ui| {
             let (_, lib_p) = crate::detect::virtual_library_mount();
             let vols = {
                 #[cfg(target_os = "linux")]
                 { crate::explorer::detect_mounted_volumes() }
                 #[cfg(not(target_os = "linux"))]
-                { vec![("Library".to_string(), lib_p.clone())] }
+                { vec![(lang.t("Library"), lib_p.clone())] }
             };
             if let Ok(h) = std::env::var("HOME") {
                 let hp = PathBuf::from(h);
@@ -91,23 +91,24 @@ impl LibraryWindow {
             }
             for (lbl, vp) in vols {
                 let on = self.browse_dir == vp || (vp != lib_p && self.browse_dir.starts_with(&vp));
-                if ui.selectable_label(on, &lbl).clicked() {
+                let shown = if vp == lib_p { lang.t("Library") } else { lbl };
+                if ui.selectable_label(on, &shown).clicked() {
                     self.browse_dir = vp;
                 }
             }
         });
         ui.separator();
-        self.render_list(ui);
+        self.render_list(ui, lang);
         ui.add_space(8.0);
-        if ui.button("Close").clicked() {
+        if ui.button(lang.t("Close")).clicked() {
             ui.close();
         }
     }
 
-    fn render_list(&mut self, ui: &mut egui::Ui) {
+    fn render_list(&mut self, ui: &mut egui::Ui, lang: &crate::lang::LangManager) {
         if crate::detect::is_library_mount(&self.browse_dir) {
             if self.dirs.is_empty() {
-                ui.label(RichText::new("No folders in library").color(text_muted()));
+                ui.label(RichText::new(lang.t("No folders in library")).color(text_muted()));
                 return;
             }
             let mut rem = None;

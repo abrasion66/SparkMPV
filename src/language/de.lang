@@ -113,3 +113,50 @@ Spark (2×2 Grid) = Spark (2×2-Raster)
 Media Player Classic = Media Player Classic
 Playlist = Wiedergabeliste
 Explorer = Explorer
+Shuffle = Zufällig
+Sequential = Sequenziell
+2×2 = 2×2
+Windowed = Fenster
+Overlay = Overlay
+Fullscreen = Vollbild
+
+# Skip-Bereiche
+Skip = Skip
+Skip ON = Skip ON
+Skip OFF = Skip OFF
+Active = Aktiv
+Inactive = Inaktiv
+Enable or disable auto-skip = Automatisches Überspringen global ein-/ausschalten
+Configure skip ranges = Überspringbereiche konfigurieren
+In = Start
+Out = Ende
+Add range = Bereich hinzufügen
+Clear = Leeren
+Drag directly on the bar to select a range = Direkt auf der Leiste ziehen, um einen Bereich zu wählen
+Return to playback position = Zur Wiedergabeposition zurückkehren
+Set start (defaults end to video end) = Start setzen (Ende = Videoende als Standard)
+Set end (defaults start to video start) = Ende setzen (Start = 00:00 als Standard)
+Add full-length range (drag handles to trim) = Vollen Bereich hinzufügen (Griffe ziehen)
+Jump to start = Zum Start springen
+
+# Hilfe-Reiter und Dokumentation
+Shortcuts = Tastenkürzel
+Guide = Anleitung
+Exit Fullscreen = Vollbild verlassen
+Drag files onto Playlist tab or button = Dateien auf Playlist-Reiter oder Schaltfläche ziehen
+Layouts & Fullscreen = Layouts & Vollbild
+Four layouts are available in the Layout menu: 2×2, Windowed, Overlay, and Fullscreen. = Im Layout-Menü stehen vier Ansichten bereit: 2×2, Fenster, Overlay und Vollbild.
+Cycle 2×2 → Windowed → Fullscreen = 2×2 → Fenster → Vollbild durchschalten
+Double-click toggles Fullscreen and returns to your starting view (2×2 or Windowed). Only F cycles 2×2 → Windowed → Fullscreen → 2×2. = Doppelklick wechselt zu Vollbild und zurück zur Ausgangsansicht (2×2 oder Fenster). Nur F schaltet 2×2 → Fenster → Vollbild → 2×2 durch.
+In Fullscreen, move the mouse to the top edge to reveal the menu bar and to the bottom edge for playback controls. = Im Vollbild Maus nach oben für das Menü und nach unten für die Wiedergabesteuerung bewegen.
+Playlist, Explorer & Drag-and-Drop = Playlist, Explorer & Drag-and-Drop
+Clicking Playlist opens a side drawer (opaque in Windowed mode, semi-transparent in Fullscreen) with two split tabs: Playlist and Explorer. = Ein Klick auf Wiedergabeliste öffnet eine Seitenleiste (deckend im Fenster, halbtransparent im Vollbild) mit zwei Reitern: Wiedergabeliste und Explorer.
+Drag files from Explorer or Library and drop them onto the Playlist tab or the Playlist button in the control bar to enqueue them. = Dateien aus Explorer oder Bibliothek auf den Reiter oder die Schaltfläche Wiedergabeliste ziehen, um sie hinzuzufügen.
+The drawer open/closed state and the focus on the last played file are saved automatically between sessions. = Der Zustand (offen/geschlossen) und der Fokus auf der zuletzt gespielten Datei werden automatisch gespeichert.
+Shuffle Mode = Zufallswiedergabe
+Toggle the Shuffle / Sequential radio button next to Similar in the playlist header. = Den Umschalter Zufällig / Sequenziell neben Ähnliche in der Kopfzeile verwenden.
+When Shuffle is active, the next randomly chosen track blinks its number in orange so you know what plays next. = Bei aktivem Zufallsmodus blinkt die Nummer des nächsten Titels orange.
+Skip Ranges (Intros & Outros) = Skip-Bereiche (Intros & Outros)
+Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video. = Klicke links neben Kapitel auf Skip, um zu pausieren und den Editor unten am Video zu öffnen.
+Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video). = Ziehe direkt über die Leiste für einen Bereich oder nutze [ Start (bis Ende), Ende ] (ab 00:00) oder + Bereich hinzufügen (ganzes Video).
+Skip ranges are shared automatically across similar episodes of the same series. = Skip-Bereiche werden automatisch zwischen ähnlichen Folgen derselben Serie geteilt.

@@ -3027,6 +3027,7 @@ dependencies = [
  "image",
  "libmpv2",
  "rfd",
+ "zbus",
 ]
 
 [[package]]

@@ -1,7 +1,8 @@
-# Spark-MPV Default Language File (English)
+# SparkMPV Default Language File (English)
 # Format: Original Key (x) = Translated Text (y)
 # If (y) is omitted after '=', the original shortcut (x) is preserved.
 
+# Menus & Header
 File (f) = File (f)
 Quit (q) = Quit (q)
 UI Config (u) = UI Config (u)
@@ -12,23 +13,150 @@ Font Size (s) = Font Size (s)
 Video (v) = Video (v)
 Audio (a) = Audio (a)
 Help (h) = Help (h)
+About = About
+Close = Close
+Library = Library
+
+# About Dialog
+December 2026 = December 2026
+Simple media player for Linux = Simple media player for Linux
+Inspired by SparkPlayer = Inspired by SparkPlayer
+Core libraries: = Core libraries:
+
+# Library Window
+No folders in library = No folders in library
+
+# Search Bar
+Search = Search
+Recursive file search (S) = Recursive file search (S)
++expression -expression = +expression -expression
+Counting files... = Counting files...
+Remaining = Remaining
+
+# Panes & Explorer Controls
 Playlist (p) = Playlist (p)
 Directory (d) = Directory (d)
 Video Player (v) = Video Player (v)
 Media & Subtitles (s) = Media & Subtitles (s)
 Clear (c) = Clear (c)
 Add Folder (a) = Add Folder (a)
+Similar = Similar
 Parent Directory = Parent Directory
 Empty Folder = Empty Folder
+Files = Files
+Drop here = Drop here
+Exit Fullscreen (f) = Exit Fullscreen (f)
+Hide/Show video files = Hide/Show video files
+Hide/Show audio files = Hide/Show audio files
+Rename = Rename
+Delete = Delete
+Delete {} item(s)? = Delete {} item(s)?
+Yes = Yes
+No = No
+
+# Playback Status & Metadata
 No video playing = No video playing
 Playing = Playing
 Paused = Paused
 Stopped = Stopped
 Subtitles = Subtitles
-Disabled = Disabled
+Video = Video
+Audio = Audio
+Chapters = Chapters
+Chapter = Chapter
 Track = Track
+Disabled = Disabled
+None = None
 Unknown = Unknown
 Format = Format
-Exit Fullscreen (f) = Exit Fullscreen (f)
-Files = Files
-Drop here = Drop here
+
+# Expanded Window / Fullscreen OSD
+Forward = Forward
+Back = Back
+Speed = Speed
+MUTED = MUTED
+MUTE = MUTE
+
+# Help Window (F1)
+Help (F1) = Help (F1)
+Keyboard Shortcuts & Guide = Keyboard Shortcuts & Guide
+Playback & Fullscreen = Playback & Fullscreen
+Play / Pause = Play / Pause
+Expanded Window / Fullscreen = Expanded Window / Fullscreen
+Fullscreen with overlay controls = Fullscreen with overlay controls
+Seek -/+ (5 to 30 s, accelerates) = Seek -/+ (5 to 30 s, accelerates)
+Volume ±5% (TV-style bar) = Volume ±5% (TV-style bar)
+Playback speed ±0.1x = Playback speed ±0.1x
+Reset speed to 1.0x = Reset speed to 1.0x
+Mute / Unmute (MUTE badge) = Mute / Unmute (MUTE badge)
+Toggle Fullscreen = Toggle Fullscreen
+Navigation & Files = Navigation & Files
+Switch active pane = Switch active pane
+Open folder or play file = Open folder or play file
+Add to playlist and play = Add to playlist and play
+Parent / Enter folder (Explorer) = Parent / Enter folder (Explorer)
+Recursive search (+inc -exc, *, ?) = Recursive search (+inc -exc, *, ?)
+Delete selected item(s) = Delete selected item(s)
+Undo last playlist removal = Undo last playlist removal
+Context menu (Rename / Delete) = Context menu (Rename / Delete)
+Open / close this help window = Open / close this help window
+Quit application = Quit application
+Key Features = Key Features
+Virtual Library with Audio/Video filters = Virtual Library with Audio/Video filters
+MOD/XM/S3M/IT visualizer & spinning CD = MOD/XM/S3M/IT visualizer & spinning CD
+MPRIS2 integration for Noctalia & playerctl = MPRIS2 integration for Noctalia & playerctl
+Real-time Spectrum, Waveform & Tuner = Real-time Spectrum, Waveform & Tuner
+
+# Layouts
+Layout = Layout
+Spark (2×2 Grid) = Spark (2×2 Grid)
+Media Player Classic = Media Player Classic
+Playlist = Playlist
+Explorer = Explorer
+Shuffle = Shuffle
+Sequential = Sequential
+2×2 = 2×2
+Windowed = Windowed
+Overlay = Overlay
+Fullscreen = Fullscreen
+
+# Skip Ranges
+Skip = Skip
+Skip ON = Skip ON
+Skip OFF = Skip OFF
+Active = Active
+Inactive = Inactive
+Enable or disable auto-skip = Enable or disable auto-skip globally
+Configure skip ranges = Configure skip ranges
+In = In
+Out = Out
+Add range = Add range
+Clear = Clear
+Drag directly on the bar to select a range = Drag directly on the bar to select a range
+Return to playback position = Return to playback position
+Set start (defaults end to video end) = Set start (defaults end to video end)
+Set end (defaults start to video start) = Set end (defaults start to video start)
+Add full-length range (drag handles to trim) = Add full-length range (drag handles to trim)
+Jump to start = Jump to start
+
+# Help Tabs & Documentation
+Shortcuts = Shortcuts
+Guide = Guide
+Exit Fullscreen = Exit Fullscreen
+Drag files onto Playlist tab or button = Drag files onto Playlist tab or button
+Layouts & Fullscreen = Layouts & Fullscreen
+Four layouts are available in the Layout menu: 2×2, Windowed, Overlay, and Fullscreen. = Four layouts are available in the Layout menu: 2×2, Windowed, Overlay, and Fullscreen.
+Cycle 2×2 → Windowed → Fullscreen = Cycle 2×2 → Windowed → Fullscreen
+Double-click toggles Fullscreen and returns to your starting view (2×2 or Windowed). Only F cycles 2×2 → Windowed → Fullscreen → 2×2. = Double-click toggles Fullscreen and returns to your starting view (2×2 or Windowed). Only F cycles 2×2 → Windowed → Fullscreen → 2×2.
+In Fullscreen, move the mouse to the top edge to reveal the menu bar and to the bottom edge for playback controls. = In Fullscreen, move the mouse to the top edge to reveal the menu bar and to the bottom edge for playback controls.
+Playlist, Explorer & Drag-and-Drop = Playlist, Explorer & Drag-and-Drop
+Clicking Playlist opens a side drawer (opaque in Windowed mode, semi-transparent in Fullscreen) with two split tabs: Playlist and Explorer. = Clicking Playlist opens a side drawer (opaque in Windowed mode, semi-transparent in Fullscreen) with two split tabs: Playlist and Explorer.
+Drag files from Explorer or Library and drop them onto the Playlist tab or the Playlist button in the control bar to enqueue them. = Drag files from Explorer or Library and drop them onto the Playlist tab or the Playlist button in the control bar to enqueue them.
+The drawer open/closed state and the focus on the last played file are saved automatically between sessions. = The drawer open/closed state and the focus on the last played file are saved automatically between sessions.
+Shuffle Mode = Shuffle Mode
+Toggle the Shuffle / Sequential radio button next to Similar in the playlist header. = Toggle the Shuffle / Sequential radio button next to Similar in the playlist header.
+When Shuffle is active, the next randomly chosen track blinks its number in orange so you know what plays next. = When Shuffle is active, the next randomly chosen track blinks its number in orange so you know what plays next.
+Skip Ranges (Intros & Outros) = Skip Ranges (Intros & Outros)
+Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video. = Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video.
+Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video). = Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video).
+Skip ranges are shared automatically across similar episodes of the same series. = Skip ranges are shared automatically across similar episodes of the same series.

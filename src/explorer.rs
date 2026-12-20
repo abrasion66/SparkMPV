@@ -589,10 +589,13 @@ impl ExplorerPane {
 
         let frame_resp = egui::Frame::new()
             .fill(fill_color)
-            .stroke(Stroke::new(border_width, border_color))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Vec2::new(10.0, 8.0))
+            .outer_margin(0.0)
             .show(ui, |ui| {
+                let inner_sz = ui.available_size();
+                ui.set_min_size(inner_sz);
+                ui.set_max_size(inner_sz);
                                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
 
@@ -601,15 +604,14 @@ impl ExplorerPane {
             if ui
                 .add(
                     egui::Button::new(
-                        RichText::new("Search")
+                        RichText::new(lang.t("Search"))
                             .size(11.0)
                             .monospace()
                             .color(s_fg),
                     )
                     .fill(s_bg),
                 )
-                .on_hover_text("Recursive file search (S)
-Supports +include, -exclude, and * / ? wildcards")
+                .on_hover_text(lang.t("Recursive file search (S)"))
                 .on_hover_cursor(CursorIcon::PointingHand)
             .clicked()
             {
@@ -687,7 +689,7 @@ Supports +include, -exclude, and * / ? wildcards")
                 ui.add_space(4.0);
 
                 let path_str = if crate::detect::is_library_mount(&self.current_dir) {
-                "Library".to_string()
+                lang.t("Library")
             } else {
                 self.current_dir
                     .file_name()
@@ -726,12 +728,12 @@ Supports +include, -exclude, and * / ? wildcards")
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .clicked()
                 };
-                if make_filter_btn(ui, "Video", self.filter_video, "Hide/Show video files") {
+                if make_filter_btn(ui, &lang.t("Video"), self.filter_video, &lang.t("Hide/Show video files")) {
                     self.filter_video = !self.filter_video;
                     config.set_library_filters(self.filter_audio, self.filter_video);
                     self.refresh();
                 }
-                if make_filter_btn(ui, "Audio", self.filter_audio, "Hide/Show audio files") {
+                if make_filter_btn(ui, &lang.t("Audio"), self.filter_audio, &lang.t("Hide/Show audio files")) {
                     self.filter_audio = !self.filter_audio;
                     config.set_library_filters(self.filter_audio, self.filter_video);
                     self.refresh();
@@ -744,23 +746,23 @@ Supports +include, -exclude, and * / ? wildcards")
                 if !self.confirm_del.is_empty() {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(format!(
-                                "Delete {} item(s)?",
-                                self.confirm_del.len()
-                            ))
+                            RichText::new(
+                                lang.t("Delete {} item(s)?")
+                                    .replace("{}", &self.confirm_del.len().to_string()),
+                            )
                             .size(11.0)
                             .color(accent_red())
                             .strong(),
                         );
-                        if ui.button("Yes").clicked() {
+                        if ui.button(lang.t("Yes")).clicked() {
                             self.exec_delete();
                         }
-                        if ui.button("No").clicked() {
+                        if ui.button(lang.t("No")).clicked() {
                             self.confirm_del.clear();
                         }
                     });
                 }
-                let (search_changed, search_closed) = self.search.ui(ui, &self.current_dir);
+                let (search_changed, search_closed) = self.search.ui(ui, &self.current_dir, lang);
                 if search_closed {
                     self.refresh();
                 } else if search_changed {
@@ -859,14 +861,14 @@ Supports +include, -exclude, and * / ? wildcards")
                                     if !self.selected_indices.contains(&i) {
                                         self.select_single(i);
                                     }
-                                    if ui.button("Rename").clicked() {
+                                    if ui.button(lang.t("Rename")).clicked() {
                                         self.renaming_path = Some(entry_path.clone());
                                         self.rename_buf = entry_name.clone();
                                         self.rename_focus = true;
                                         ui.close();
                                     }
                                     if ui
-                                        .button(RichText::new("Delete").color(accent_red()))
+                                        .button(RichText::new(lang.t("Delete")).color(accent_red()))
                                         .clicked()
                                     {
                                         self.confirm_del = self
@@ -985,6 +987,12 @@ Supports +include, -exclude, and * / ? wildcards")
             });
 
         let rect = frame_resp.response.rect;
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(border_width, border_color),
+            egui::StrokeKind::Inside,
+        );
         let clicked = ui.input(|i| {
             (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
                 && i.pointer.interact_pos().map_or(false, |p| rect.contains(p))

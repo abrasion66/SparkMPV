@@ -84,8 +84,27 @@ pub fn detect_media_format(path: &Path) -> Option<&'static str> {
         return Some("FLAC");
     }
 
-    // 10. MP3 (Tag ID3v2 ou frame sync MPEG Audio FF FB / FF F3 / FF F2)
-    if h.starts_with(b"ID3") || (h[0] == 0xFF && (h[1] == 0xFB || h[1] == 0xF3 || h[1] == 0xF2)) {
+    // 10. MP3 (Tag ID3v2 or MPEG Audio frame sync FF Ex/Fx; respect .flac/.m4a/.aac extension if ID3-tagged)
+    if h.starts_with(b"ID3") {
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            if ext.eq_ignore_ascii_case("flac") {
+                return Some("FLAC");
+            }
+            if ext.eq_ignore_ascii_case("wav") {
+                return Some("WAV");
+            }
+            if ext.eq_ignore_ascii_case("aac") {
+                return Some("M4A");
+            }
+        }
+        return Some("MP3");
+    }
+    if h[0] == 0xFF && (h[1] & 0xE0) == 0xE0 && (h[1] & 0x06) != 0x00 {
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            if ext.eq_ignore_ascii_case("aac") {
+                return Some("M4A");
+            }
+        }
         return Some("MP3");
     }
     // 11. Tracker module formats with explicit magic bytes (XM, IT, S3M, ProTracker/FastTracker MOD)
@@ -108,8 +127,23 @@ if n >= 1084 {
     }
 }
 
-// 12. Extension fallback for legacy Amiga 15-sample .mod files (no offset-1080 signature) and library saves
+// 12. Extension fallback for legacy Amiga 15-sample .mod files, padded audio files, and library saves
 if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+    if ext.eq_ignore_ascii_case("mp3") {
+        return Some("MP3");
+    }
+    if ext.eq_ignore_ascii_case("flac") {
+        return Some("FLAC");
+    }
+    if ext.eq_ignore_ascii_case("ogg") || ext.eq_ignore_ascii_case("opus") {
+        return Some("OGG");
+    }
+    if ext.eq_ignore_ascii_case("wav") {
+        return Some("WAV");
+    }
+    if ext.eq_ignore_ascii_case("m4a") || ext.eq_ignore_ascii_case("aac") || ext.eq_ignore_ascii_case("alac") {
+        return Some("M4A");
+    }
     if ext.eq_ignore_ascii_case("mod") {
         return Some("MOD");
     }

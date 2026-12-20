@@ -66,7 +66,11 @@ impl LangManager {
         if !langs.iter().any(|l| l == "default") {
             langs.push("default".to_string());
         }
-        langs.sort();
+        langs.sort_by(|a, b| match (a.as_str() == "default", b.as_str() == "default") {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.to_lowercase().cmp(&b.to_lowercase()),
+        });
         langs
     }
 

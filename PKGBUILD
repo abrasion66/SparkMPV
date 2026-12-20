@@ -38,7 +38,10 @@ package() {
     install -Dm755 "target/release/sparkmpv" "$pkgdir/usr/bin/sparkmpv"
     install -Dm644 "assets/sparkmpv.desktop" "$pkgdir/usr/share/applications/sparkmpv.desktop"
     install -Dm644 "assets/sparkmpv.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/sparkmpv.svg"
-    if [ -d "language" ]; then
+    if [ -d "src/language" ]; then
+        install -d "$pkgdir/usr/share/sparkmpv/language"
+        cp -r src/language/* "$pkgdir/usr/share/sparkmpv/language/"
+    elif [ -d "language" ]; then
         install -d "$pkgdir/usr/share/sparkmpv/language"
         cp -r language/* "$pkgdir/usr/share/sparkmpv/language/"
     fi

@@ -29,6 +29,17 @@ pub struct PlayerPane {
     tracker_data: Option<ModTrackerData>,
     cd_cover: Arc<Mutex<(String, Option<egui::ColorImage>)>>,
     cd_tex: Option<(String, TextureHandle)>,
+    cd_pitch_hz: f32,
+    smooth_t: f32,
+    last_mpv_t: f64,
+    last_frame: Option<std::time::Instant>,
+    last_vid_enabled: Option<bool>,
+}
+
+impl Drop for PlayerPane {
+    fn drop(&mut self) {
+        crate::vu_meter::stop_shared_audio();
+    }
 }
 
 impl PlayerPane {
@@ -79,6 +90,11 @@ impl PlayerPane {
             tracker_data: None,
             cd_cover: Arc::new(Mutex::new((String::new(), None))),
             cd_tex: None,
+            cd_pitch_hz: 0.0,
+            smooth_t: 0.0,
+            last_mpv_t: 0.0,
+            last_frame: None,
+            last_vid_enabled: None,
         }
     }
 
@@ -213,26 +229,6 @@ impl PlayerPane {
             );
         }
     }
-    fn is_tracker_playing(&self) -> bool {
-        let is_idle = self.mpv.get_property::<bool>("idle-active").unwrap_or(false);
-        let is_eof = self.mpv.get_property::<bool>("eof-reached").unwrap_or(false);
-        if is_idle || is_eof {
-            return false;
-        }
-        self.mpv
-            .get_property::<String>("path")
-            .ok()
-            .and_then(|p| {
-                std::path::Path::new(&p)
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|s| s.to_ascii_lowercase())
-            })
-            .is_some_and(|ext| matches!(ext.as_str(), "mod" | "xm" | "it" | "s3m"))
-    }
-
-
-
     fn current_tunnel_speed(&self, t: f32) -> f32 {
         let Some(ref data) = self.tracker_data else { return 3.8; };
         if data.timeline.len() < 2 { return 3.8; }
@@ -261,105 +257,236 @@ impl PlayerPane {
         painter.rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
         let cyan = crate::accent_cyan();
         let purple = crate::accent_purple();
-        let (rings, dots_per_ring) = (32usize, 96usize);
-        let tunnel_r = rect.width().max(rect.height()) * (0.43 + 0.04 * (t * 2.2).sin());
+        let (cr, cg, cb) = (cyan.r() as f32, cyan.g() as f32, cyan.b() as f32);
+        let (pr, pg, pb) = (purple.r() as f32, purple.g() as f32, purple.b() as f32);
+        const RINGS: usize = 24;
+        const DOTS_PER_RING: usize = 56;
+        let mut dirs = [(0.0_f32, 0.0_f32); DOTS_PER_RING];
+        for (d_i, slot) in dirs.iter_mut().enumerate() {
+            let ang = (d_i as f32) * std::f32::consts::TAU / (DOTS_PER_RING as f32);
+            *slot = (ang.cos(), ang.sin());
+        }
+        let w = rect.width();
+        let h = rect.height();
+        let cx0 = rect.center().x;
+        let cy0 = rect.center().y;
+        let tunnel_r = w.max(h) * (0.43 + 0.04 * (t * 2.2).sin());
         let speed_mul = self.current_tunnel_speed(t);
         let scroll = (t * speed_mul).fract();
-        for r_i in 0..rings {
-            let depth_norm = ((r_i as f32) + (1.0 - scroll)) / (rings as f32);
+        let scale_ui = (w / 640.0).clamp(0.75, 2.0);
+        // Precompute phosphor trail step scalars once per frame
+        let trail_dt = [0.095_f32, 0.062, 0.031];
+        let trail_scroll = [
+            ((t - trail_dt[0]).max(0.0) * speed_mul).fract(),
+            ((t - trail_dt[1]).max(0.0) * speed_mul).fract(),
+            ((t - trail_dt[2]).max(0.0) * speed_mul).fract(),
+        ];
+        let trail_decay = [0.12_f32, 0.28, 0.56];
+        let trail_rad_mul = [0.48_f32, 0.66, 0.84];
+
+        for r_i in 0..RINGS {
+            let depth_norm = ((r_i as f32) + (1.0 - scroll)) / (RINGS as f32);
             let z = 0.55 + depth_norm.powf(1.55) * 21.0;
             let persp = 1.75 / z;
-            let bend_x = (t * 1.65 - z * 0.28).sin() * rect.width() * 0.18 * depth_norm;
-            let bend_y = (t * 1.30 - z * 0.24).cos() * rect.height() * 0.14 * depth_norm;
-            let ring_cx = rect.center().x + bend_x;
-            let ring_cy = rect.center().y + bend_y;
+            let radius = tunnel_r * persp;
+            let ring_cx = cx0 + (t * 1.65 - z * 0.28).sin() * w * 0.18 * depth_norm;
+            let ring_cy = cy0 + (t * 1.30 - z * 0.24).cos() * h * 0.14 * depth_norm;
             let fade = (1.0 - depth_norm).powf(0.85) * (depth_norm * 18.0).clamp(0.0, 1.0);
             let alpha = (fade * 215.0) as u8;
             if alpha < 8 { continue; }
-            let scale_ui = (rect.width() / 640.0).clamp(0.75, 2.0);
-            let dot_rad = ((0.50 + persp.powf(1.35) * 5.8) * scale_ui).clamp(0.65, 22.0);
-            for d_i in 0..dots_per_ring {
-                let ang = (d_i as f32) * std::f32::consts::TAU / (dots_per_ring as f32);
-                let dx = ring_cx + ang.cos() * tunnel_r * persp;
-                let dy = ring_cy + ang.sin() * tunnel_r * persp;
-                let cur_pos = Pos2::new(dx, dy);
+            let dot_rad = ((0.60 + persp.powf(1.35) * 6.0) * scale_ui).clamp(0.75, 22.0);
+            let use_rect = dot_rad < 2.2;
+
+            // Hoist trail ring geometry out of the inner dot loop
+            let mut trails = [(0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0u8, 0.0_f32); 3];
+            for s in 0..3 {
+                let p_dn = ((r_i as f32) + (1.0 - trail_scroll[s])) / (RINGS as f32);
+                if (p_dn - depth_norm).abs() > 0.25 { continue; }
+                let pz = 0.55 + p_dn.powf(1.55) * 21.0;
+                let ppersp = 1.75 / pz;
+                let td = t - trail_dt[s];
+                let pcx = cx0 + (td * 1.65 - pz * 0.28).sin() * w * 0.18 * p_dn;
+                let pcy = cy0 + (td * 1.30 - pz * 0.24).cos() * h * 0.14 * p_dn;
+                let p_alpha = (alpha as f32 * trail_decay[s] * 0.55) as u8;
+                if p_alpha > 4 {
+                    let p_rad = (dot_rad * trail_rad_mul[s]).max(0.6);
+                    trails[s] = (pcx, pcy, tunnel_r * ppersp, trail_decay[s], p_alpha, p_rad);
+                }
+            }
+
+            let z_w = t * 1.6 - z * 0.55;
+            let z_m = t * 1.1 + z * 0.35;
+            let mut ang = 0.0_f32;
+            let d_ang = std::f32::consts::TAU / (DOTS_PER_RING as f32);
+            for &(ca, sa) in &dirs {
+                let cur_pos = Pos2::new(ring_cx + ca * radius, ring_cy + sa * radius);
                 if rect.contains(cur_pos) {
-                    let wave = (t * 1.6 - z * 0.55 + ang * 2.0).sin() * 0.5 + 0.5;
-                    let warm = (t * 1.1 + z * 0.35 - ang).cos() * 0.5 + 0.5;
-                    let r_u = (purple.r() as f32 * (1.0 - wave) + cyan.r() as f32 * wave + warm * 55.0).clamp(0.0, 255.0) as u8;
-                    let g_u = (purple.g() as f32 * (1.0 - wave) + cyan.g() as f32 * wave + (1.0 - warm) * 35.0).clamp(0.0, 255.0) as u8;
-                    let b_u = (purple.b() as f32 * (1.0 - wave) + cyan.b() as f32 * wave + 25.0).clamp(0.0, 255.0) as u8;
-                    let col = Color32::from_rgba_unmultiplied(r_u, g_u, b_u, alpha);
-                    for step in (1..=6_u32).rev() {
-                        let frac = (step as f32) / 6.0;
-                        let dt = frac * 0.10;
-                        let p_scroll = ((t - dt).max(0.0) * speed_mul).fract();
-                        let p_dn = ((r_i as f32) + (1.0 - p_scroll)) / (rings as f32);
-                        if (p_dn - depth_norm).abs() > 0.25 { continue; }
-                        let pz = 0.55 + p_dn.powf(1.55) * 21.0;
-                        let ppersp = 1.75 / pz;
-                        let pcx = rect.center().x + ((t - dt) * 1.65 - pz * 0.28).sin() * rect.width() * 0.18 * p_dn;
-                        let pcy = rect.center().y + ((t - dt) * 1.30 - pz * 0.24).cos() * rect.height() * 0.14 * p_dn;
-                        let ppos = Pos2::new(pcx + ang.cos() * tunnel_r * ppersp, pcy + ang.sin() * tunnel_r * ppersp);
-                        let decay = (1.0 - frac).powf(2.1);
-                        let p_alpha = (alpha as f32 * decay * 0.40) as u8;
-                        if p_alpha > 4 {
-                            let p_rad = (dot_rad * (0.45 + 0.55 * (1.0 - frac))).max(0.5);
-                            let p_col = Color32::from_rgba_unmultiplied(
-                                (r_u as f32 * 0.55) as u8,
-                                (g_u as f32 * 0.85 + 35.0 * decay).min(255.0) as u8,
-                                (b_u as f32 * 0.75 + 25.0 * decay).min(255.0) as u8,
-                                p_alpha,
-                            );
+                    let wave = (z_w + ang * 2.0).sin() * 0.5 + 0.5;
+                    let warm = (z_m - ang).cos() * 0.5 + 0.5;
+                    let r_f = (pr * (1.0 - wave) + cr * wave + warm * 55.0).clamp(0.0, 255.0);
+                    let g_f = (pg * (1.0 - wave) + cg * wave + (1.0 - warm) * 35.0).clamp(0.0, 255.0);
+                    let b_f = (pb * (1.0 - wave) + cb * wave + 25.0).clamp(0.0, 255.0);
+                    for &(pcx, pcy, p_rad_ring, decay, p_alpha, p_rad) in &trails {
+                        if p_alpha == 0 { continue; }
+                        let ppos = Pos2::new(pcx + ca * p_rad_ring, pcy + sa * p_rad_ring);
+                        let p_col = Color32::from_rgba_unmultiplied(
+                            (r_f * 0.55) as u8,
+                            (g_f * 0.85 + 35.0 * decay).min(255.0) as u8,
+                            (b_f * 0.75 + 25.0 * decay).min(255.0) as u8,
+                            p_alpha,
+                        );
+                        if p_rad < 2.2 {
+                            painter.rect_filled(Rect::from_center_size(ppos, egui::Vec2::splat(p_rad * 2.0)), CornerRadius::ZERO, p_col);
+                        } else {
                             painter.circle_filled(ppos, p_rad, p_col);
                         }
                     }
-                    painter.circle_filled(cur_pos, dot_rad, col);
+                    let col = Color32::from_rgba_unmultiplied(r_f as u8, g_f as u8, b_f as u8, alpha);
+                    if use_rect {
+                        painter.rect_filled(Rect::from_center_size(cur_pos, egui::Vec2::splat(dot_rad * 2.0)), CornerRadius::ZERO, col);
+                    } else {
+                        painter.circle_filled(cur_pos, dot_rad, col);
+                    }
                 }
+                ang += d_ang;
             }
         }
-
     }
 
     pub fn paint_shaded_cube(&self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
-        let painter = painter.with_clip_rect(rect);
         let paused = self.is_paused || self.mpv.get_property::<bool>("pause").unwrap_or(false) || self.mpv.get_property::<bool>("core-idle").unwrap_or(false);
         let t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
-        let (ax, ay, az) = (t * 0.75, t * 1.15, t * 0.45);
+        self.paint_shaded_cube_at(ctx, painter, rect, t, paused);
+    }
+
+    fn paint_shaded_cube_at(&self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, t: f32, paused: bool) {
+        let painter = painter.with_clip_rect(rect);
+        let cube_col = crate::accent_cyan();
+        let ball_col = crate::accent_red();
+        let star_col = crate::accent_orange();
         let pts3 = [[-1.0_f32,-1.0,-1.0],[1.0,-1.0,-1.0],[1.0,1.0,-1.0],[-1.0,1.0,-1.0],[-1.0,-1.0,1.0],[1.0,-1.0,1.0],[1.0,1.0,1.0],[-1.0,1.0,1.0]];
-        let orbit_angle = t * 0.95;
-        let orbit_z = orbit_angle.sin();
-        let depth_scale = 1.0 + 0.38 * orbit_z;
-        let scale = rect.width().min(rect.height()) * 0.23 * depth_scale;
+        let edges: [(usize, usize, usize, usize); 12] = [
+            (0,1,0,2),(1,2,0,5),(2,3,0,3),(3,0,0,4),
+            (4,5,1,2),(5,6,1,5),(6,7,1,3),(7,4,1,4),
+            (0,4,2,4),(1,5,2,5),(2,6,3,5),(3,7,3,4),
+        ];
+        let base_dim = rect.width().min(rect.height());
         let orbit_rx = rect.width() * 0.44;
-        let ctr = Pos2::new(
-            rect.center().x + orbit_angle.cos() * orbit_rx,
-            rect.center().y + (t * 1.35).cos() * (rect.height() * 0.12),
-        );
-        let ((sx, cx), (sy, cy), (sz, cz)) = (ax.sin_cos(), ay.sin_cos(), az.sin_cos());
-        let mut rot = [[0.0_f32; 3]; 8];
-        let mut prj = [Pos2::ZERO; 8];
-        for (i, &[x0, y0, z0]) in pts3.iter().enumerate() {
-            let (y1, z1) = (y0 * cx - z0 * sx, y0 * sx + z0 * cx);
-            let (x2, z2) = (x0 * cy + z1 * sy, -x0 * sy + z1 * cy);
-            let (x3, y3) = (x2 * cz - y1 * sz, x2 * sz + y1 * cz);
-            rot[i] = [x3, y3, z2];
-            let fov = 3.8 / (z2 + 4.8);
-            prj[i] = Pos2::new(ctr.x + x3 * scale * fov, ctr.y + y3 * scale * fov);
+        let orbit_ry = rect.height() * 0.12;
+        let center_pt = rect.center();
+
+        let project_cube = |tt: f32| -> ([[f32; 3]; 8], [Pos2; 8], f32, Pos2, f32, f32, f32, f32, f32, f32) {
+            let (ax, ay, az) = (tt * 0.75, tt * 1.15, tt * 0.45);
+            let orbit_angle = tt * 0.95;
+            let depth_scale = 1.0 + 0.38 * orbit_angle.sin();
+            let scale = base_dim * 0.23 * depth_scale;
+            let ctr = Pos2::new(
+                center_pt.x + orbit_angle.cos() * orbit_rx,
+                center_pt.y + (tt * 1.35).cos() * orbit_ry,
+            );
+            let ((sx, cx), (sy, cy), (sz, cz)) = (ax.sin_cos(), ay.sin_cos(), az.sin_cos());
+            let mut rot = [[0.0_f32; 3]; 8];
+            let mut prj = [Pos2::ZERO; 8];
+            for (i, &[x0, y0, z0]) in pts3.iter().enumerate() {
+                let (y1, z1) = (y0 * cx - z0 * sx, y0 * sx + z0 * cx);
+                let (x2, z2) = (x0 * cy + z1 * sy, -x0 * sy + z1 * cy);
+                let (x3, y3) = (x2 * cz - y1 * sz, x2 * sz + y1 * cz);
+                rot[i] = [x3, y3, z2];
+                let fov = 3.8 / (z2 + 4.8);
+                prj[i] = Pos2::new(ctr.x + x3 * scale * fov, ctr.y + y3 * scale * fov);
+            }
+            (rot, prj, scale, ctr, sx, cx, sy, cy, sz, cz)
+        };
+
+        // Phosphor persistence afterimage trail behind the orbiting cube
+        let trail_steps: [(f32, f32, f32); 4] = [
+            (0.225, 0.06, 1.0),
+            (0.155, 0.12, 1.2),
+            (0.095, 0.22, 1.4),
+            (0.045, 0.36, 1.6),
+        ];
+        for (idx, &(dt, a_mul, w_core)) in trail_steps.iter().enumerate() {
+            let tt = (t - dt).max(0.0);
+            let (_, t_prj, _, _, _, _, _, _, _, _) = project_cube(tt);
+            let g_col = Color32::from_rgba_unmultiplied(
+                cube_col.r(),
+                cube_col.g(),
+                cube_col.b(),
+                (255.0 * a_mul) as u8,
+            );
+            let g_halo = if idx >= 2 {
+                Some(Color32::from_rgba_unmultiplied(
+                    cube_col.r(),
+                    cube_col.g(),
+                    cube_col.b(),
+                    (255.0 * a_mul * 0.28) as u8,
+                ))
+            } else {
+                None
+            };
+            for &(a, b, _, _) in &edges {
+                if let Some(hc) = g_halo {
+                    painter.line_segment([t_prj[a], t_prj[b]], Stroke::new(w_core + 3.4, hc));
+                }
+                painter.line_segment([t_prj[a], t_prj[b]], Stroke::new(w_core, g_col));
+            }
         }
+
+        let (rot, prj, scale, ctr, sx, cx, sy, cy, sz, cz) = project_cube(t);
         let faces = [[0,3,2,1],[4,5,6,7],[0,1,5,4],[2,3,7,6],[0,4,7,3],[1,2,6,5]];
+        let cube_dark = mix_color(Color32::from_rgb(10, 10, 16), cube_col, 0.42);
+        let cube_bright = mix_color(cube_col, Color32::WHITE, 0.28);
+        let cube_spec = mix_color(cube_col, Color32::WHITE, 0.82);
+        let face_shadow = mix_color(Color32::from_rgb(10, 10, 16), cube_col, 0.14);
         let mut f_light = [0.15_f32; 6];
         let mut f_front = [false; 6];
         for (idx, f) in faces.iter().enumerate() {
             let (v0, v1, v2, v3) = (rot[f[0]], rot[f[1]], rot[f[2]], rot[f[3]]);
-            let (cx, cy, cz) = ((v0[0]+v1[0]+v2[0]+v3[0])*0.25, (v0[1]+v1[1]+v2[1]+v3[1])*0.25, (v0[2]+v1[2]+v2[2]+v3[2])*0.25);
-            let len = (cx*cx + cy*cy + cz*cz).sqrt().max(1e-5);
-            let (nx, ny, nz) = (cx/len, cy/len, cz/len);
-            f_front[idx] = nx * (-cx) + ny * (-cy) + nz * (-4.8 - cz) > 0.0;
+            let (fcx, fcy, fcz) = ((v0[0]+v1[0]+v2[0]+v3[0])*0.25, (v0[1]+v1[1]+v2[1]+v3[1])*0.25, (v0[2]+v1[2]+v2[2]+v3[2])*0.25);
+            let len = (fcx*fcx + fcy*fcy + fcz*fcz).sqrt().max(1e-5);
+            let (nx, ny, nz) = (fcx/len, fcy/len, fcz/len);
+            f_front[idx] = nx * (-fcx) + ny * (-fcy) + nz * (-4.8 - fcz) > 0.0;
             f_light[idx] = (0.15 + 0.85 * (nx * -0.55 + ny * -0.65 + nz * -0.52).max(0.0)).clamp(0.0, 1.0);
             if f_front[idx] {
+                let l = f_light[idx];
+                let f_base = mix_color(face_shadow, cube_bright, (l * 0.56).clamp(0.0, 1.0));
+                let f_alpha = (152.0 + 48.0 * l) as u8;
                 let pts = vec![prj[f[0]], prj[f[1]], prj[f[2]], prj[f[3]]];
-                painter.add(egui::Shape::convex_polygon(pts, Color32::from_rgba_unmultiplied(4, 6, 12, 191), Stroke::NONE));
+                painter.add(egui::Shape::convex_polygon(
+                    pts,
+                    Color32::from_rgba_unmultiplied(f_base.r(), f_base.g(), f_base.b(), f_alpha),
+                    Stroke::NONE,
+                ));
+                if l > 0.52 {
+                    let s_fac = ((l - 0.52) / 0.48).clamp(0.0, 1.0);
+                    let fc_2d = Pos2::new(
+                        (prj[f[0]].x + prj[f[1]].x + prj[f[2]].x + prj[f[3]].x) * 0.25,
+                        (prj[f[0]].y + prj[f[1]].y + prj[f[2]].y + prj[f[3]].y) * 0.25,
+                    );
+                    let f_span = ((prj[f[0]].x - prj[f[2]].x).hypot(prj[f[0]].y - prj[f[2]].y)
+                        .min((prj[f[1]].x - prj[f[3]].x).hypot(prj[f[1]].y - prj[f[3]].y))) * 0.5;
+                    let spec_pos = Pos2::new(fc_2d.x - f_span * 0.24, fc_2d.y - f_span * 0.26);
+                    painter.circle_filled(
+                        spec_pos,
+                        (f_span * 0.34).max(3.0),
+                        Color32::from_rgba_unmultiplied(
+                            cube_spec.r(),
+                            cube_spec.g(),
+                            cube_spec.b(),
+                            (34.0 * s_fac) as u8,
+                        ),
+                    );
+                    painter.circle_filled(
+                        spec_pos,
+                        (f_span * 0.14).max(2.0),
+                        Color32::from_rgba_unmultiplied(
+                            cube_spec.r(),
+                            cube_spec.g(),
+                            cube_spec.b(),
+                            (68.0 * s_fac) as u8,
+                        ),
+                    );
+                }
             }
         }
         let rad_b = 0.34_f32;
@@ -381,19 +508,18 @@ impl PlayerPane {
         let b_ctr = Pos2::new(ctr.x + b_pos[0] * scale * b_fov, ctr.y + b_pos[1] * scale * b_fov);
         let rx = rad_b * scale * b_fov * sx_b;
         let ry = rad_b * scale * b_fov * sy_b;
+        let ball_dark = mix_color(Color32::from_rgb(10, 10, 16), ball_col, 0.42);
+        let ball_bright = mix_color(ball_col, Color32::WHITE, 0.28);
+        let ball_spec = mix_color(ball_col, Color32::WHITE, 0.82);
         for layer in 0..7_usize {
             let f = 1.0 - (layer as f32) * 0.125;
             let off_x = -rx * 0.24 * (1.0 - f);
             let off_y = -ry * 0.26 * (1.0 - f);
             let t_col = (layer as f32) / 6.0;
-            let col = Color32::from_rgb(
-                (115.0 + 135.0 * t_col) as u8,
-                (18.0 + 75.0 * t_col) as u8,
-                (45.0 + 85.0 * t_col) as u8,
-            );
-            let mut pts = Vec::with_capacity(32);
-            for k in 0..32 {
-                let a = (k as f32) * std::f32::consts::TAU / 32.0;
+            let col = mix_color(ball_dark, ball_bright, t_col);
+            let mut pts = Vec::with_capacity(24);
+            for k in 0..24 {
+                let a = (k as f32) * std::f32::consts::TAU / 24.0;
                 pts.push(Pos2::new(b_ctr.x + off_x + a.cos() * rx * f, b_ctr.y + off_y + a.sin() * ry * f));
             }
             painter.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
@@ -401,10 +527,11 @@ impl PlayerPane {
         painter.circle_filled(
             Pos2::new(b_ctr.x - rx * 0.32, b_ctr.y - ry * 0.34),
             (rx.min(ry) * 0.16).max(2.0),
-            Color32::from_rgba_unmultiplied(255, 225, 235, 175),
+            Color32::from_rgba_unmultiplied(ball_spec.r(), ball_spec.g(), ball_spec.b(), 185),
         );
         let (bsin, bcos) = (t * 1.6).sin_cos();
         let (rx_s, ry_s) = (t * 0.9).sin_cos();
+        let star_bright = mix_color(star_col, Color32::WHITE, 0.32);
         for s_i in 0..14_usize {
             let fi = s_i as f32 + 0.5;
             let phi = (1.0 - 2.0 * fi / 14.0).acos();
@@ -422,31 +549,58 @@ impl PlayerPane {
                     let r_v = if v % 2 == 0 { sr } else { sr * 0.42 };
                     star_pts.push(Pos2::new(sc.x + ang.cos() * r_v * sx_b, sc.y + ang.sin() * r_v * sy_b));
                 }
-                painter.add(egui::Shape::convex_polygon(star_pts, Color32::from_rgb(255, 225, 95), Stroke::NONE));
+                painter.add(egui::Shape::convex_polygon(star_pts, star_bright, Stroke::NONE));
             }
         }
 
-        let edges: [(usize, usize, usize, usize); 12] = [
-            (0,1,0,2),(1,2,0,5),(2,3,0,3),(3,0,0,4),
-            (4,5,1,2),(5,6,1,5),(6,7,1,3),(7,4,1,4),
-            (0,4,2,4),(1,5,2,5),(2,6,3,5),(3,7,3,4),
-        ];
-        let mut sorted: Vec<(f32, usize)> = edges.iter().enumerate().map(|(i,(a,b,_,_))| ((rot[*a][2]+rot[*b][2])*0.5, i)).collect();
-        sorted.sort_by(|a,b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let mut sorted = [(0.0_f32, 0usize); 12];
+        for (i, &(a, b, _, _)) in edges.iter().enumerate() {
+            sorted[i] = ((rot[a][2] + rot[b][2]) * 0.5, i);
+        }
+        sorted.sort_unstable_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
         for (_, ei) in sorted {
             let (a, b, fa, fb) = edges[ei];
             let visible = f_front[fa] || f_front[fb];
             let light = f_light[fa].max(f_light[fb]);
-            let shade = (35.0 + 220.0 * light) as u8;
-            let alpha = if visible { 255 } else { 55 };
-            let col = Color32::from_rgba_unmultiplied((shade as f32 * 0.35) as u8, (shade as f32 * 0.85) as u8, shade, alpha);
-            let width = if visible { 1.4 + 1.8 * light } else { 1.0 };
-            painter.line_segment([prj[a], prj[b]], Stroke::new(width, col));
+            let base = mix_color(cube_dark, mix_color(cube_bright, cube_spec, 0.45 * light), light);
+            let width = if visible { 1.5 + 1.8 * light } else { 1.0 };
+            if visible {
+                let outer_glow = Color32::from_rgba_unmultiplied(
+                    cube_col.r(),
+                    cube_col.g(),
+                    cube_col.b(),
+                    (46.0 * (0.5 + 0.5 * light)) as u8,
+                );
+                let inner_glow = Color32::from_rgba_unmultiplied(
+                    cube_bright.r(),
+                    cube_bright.g(),
+                    cube_bright.b(),
+                    (110.0 * (0.55 + 0.45 * light)) as u8,
+                );
+                painter.line_segment([prj[a], prj[b]], Stroke::new(width + 5.2, outer_glow));
+                painter.line_segment([prj[a], prj[b]], Stroke::new(width + 2.2, inner_glow));
+                painter.line_segment([prj[a], prj[b]], Stroke::new(width, base));
+            } else {
+                let back_col = Color32::from_rgba_unmultiplied(cube_dark.r(), cube_dark.g(), cube_dark.b(), 80);
+                painter.line_segment([prj[a], prj[b]], Stroke::new(width, back_col));
+            }
+        }
+        // Subtle phosphor beam dwell dots on cube corners matching the ball's specular tone
+        let corner_glow = Color32::from_rgba_unmultiplied(cube_bright.r(), cube_bright.g(), cube_bright.b(), 90);
+        for &p in &prj {
+            painter.circle_filled(p, 4.2, corner_glow);
+            painter.circle_filled(p, 1.8, cube_spec);
         }
         if !paused { ctx.request_repaint(); }
     }
 
     pub fn paint_tracker_sheet(&mut self, painter: &egui::Painter, rect: Rect) {
+        let Ok(cur_path) = self.mpv.get_property::<String>("path") else { return; };
+        let time_pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
+        self.paint_tracker_sheet_at(painter, rect, &cur_path, time_pos);
+    }
+
+    fn paint_tracker_sheet_at(&mut self, painter: &egui::Painter, rect: Rect, cur_path: &str, time_pos: f32) {
         painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(8, 12, 20));
         let cyan = crate::accent_cyan();
         let purple = crate::accent_purple();
@@ -457,14 +611,12 @@ impl PlayerPane {
             egui::StrokeKind::Inside,
         );
 
-        let Ok(cur_path) = self.mpv.get_property::<String>("path") else { return; };
-        if self.tracker_data.as_ref().map(|d| d.path.as_str()) != Some(cur_path.as_str()) {
-            self.tracker_data = parse_mod_patterns(&cur_path);
+        if self.tracker_data.as_ref().map(|d| d.path.as_str()) != Some(cur_path) {
+            self.tracker_data = parse_mod_patterns(cur_path);
         }
         let Some(ref data) = self.tracker_data else { return; };
         if data.timeline.is_empty() { return; }
 
-        let time_pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
         let total_dur = data.timeline.last().map(|r| r.0 + 0.12).unwrap_or(1.0).max(0.1);
         let wrapped = time_pos % total_dur;
         let cur_idx = match data.timeline.binary_search_by(|r| {
@@ -475,9 +627,12 @@ impl PlayerPane {
         };
 
         let chans = data.timeline[0].3.len().max(1);
+        let usable_w = (rect.width() - 16.0).max(40.0);
+        let row_num_w = usable_w * 0.12;
+        let chan_w = (usable_w - row_num_w) / (chans as f32);
+
         // Responsive monospace sizing across full width
-        let usable_w_est = (rect.width() - 16.0).max(40.0);
-        let col_w_est = (usable_w_est * 0.88) / (chans as f32);
+        let col_w_est = (usable_w * 0.88) / (chans as f32);
         let font_w = ((col_w_est - 4.0) / (10.0 * 0.61)).clamp(5.0, 26.0);
         let font_h = (rect.height() / 11.5).clamp(7.0, 24.0);
         let font_size = font_w.min(font_h);
@@ -487,11 +642,65 @@ impl PlayerPane {
         let clipped = painter.with_clip_rect(rect.shrink(4.0));
         let half = (((rect.height() - 10.0) / row_h).floor().max(1.0) as isize) / 2;
 
-        // Calculate exact horizontal column centers so channels never drift or overlap
-        let usable_w = rect.width() - 16.0;
-        let row_num_w = usable_w * 0.12;
-        let chan_w = (usable_w - row_num_w) / (chans as f32);
+        // Background retro segmented VU meters rising from the bottom behind each voice column
+        let col_green = crate::accent_green();
+        let col_orange = crate::accent_orange();
+        let col_yellow = mix_color(col_green, col_orange, 0.55);
+        let col_red = crate::accent_red();
+        let meter_bot = rect.bottom() - 4.0;
+        let meter_top = rect.top() + 4.0;
+        let meter_h = (meter_bot - meter_top).max(12.0);
+        let seg_gap = 2.5_f32;
+        let seg_h = (meter_h / 18.0 - seg_gap).clamp(3.0, 7.0);
+        let step = seg_h + seg_gap;
+        let seg_count = ((meter_h + seg_gap) / step).floor().max(4.0) as usize;
+        let bar_w = (chan_w * 0.28).clamp(6.0, 28.0).min((chan_w - 4.0).max(3.0));
 
+        for c_i in 0..chans {
+            let col_left = rect.left() + 8.0 + row_num_w + chan_w * (c_i as f32);
+            let bx = col_left + (chan_w - bar_w) * 0.5;
+            let (lvl, peak) = tracker_channel_vu(&data.timeline, cur_idx, c_i, wrapped);
+            let peak_idx = if peak > 0.04 {
+                Some(((peak * seg_count as f32).ceil() as usize).saturating_sub(1).min(seg_count - 1))
+            } else {
+                None
+            };
+
+            for s in 0..seg_count {
+                let frac = (s as f32 + 0.5) / (seg_count as f32);
+                let base_col = if frac >= 0.80 {
+                    col_red
+                } else if frac >= 0.54 {
+                    col_yellow
+                } else {
+                    col_green
+                };
+                let y_bot = meter_bot - (s as f32) * step;
+                let seg_rect = Rect::from_min_size(Pos2::new(bx, y_bot - seg_h), egui::Vec2::new(bar_w, seg_h));
+                let lit = lvl > 0.02 && frac <= lvl + (0.5 / seg_count as f32);
+                let is_peak = peak_idx == Some(s);
+                let alpha = if is_peak && !lit {
+                    165
+                } else if lit {
+                    105
+                } else {
+                    16
+                };
+                let seg_col = Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), alpha);
+                clipped.rect_filled(seg_rect, CornerRadius::same(1), seg_col);
+            }
+        }
+
+        // Draw one continuous vertical separator per channel instead of one per cell
+        let sep_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(cyan.r(), cyan.g(), cyan.b(), 40));
+        let sep_top = rect.top() + 4.0;
+        let sep_bot = rect.bottom() - 4.0;
+        for c_i in 0..chans {
+            let sx = rect.left() + 8.0 + row_num_w + chan_w * (c_i as f32);
+            clipped.line_segment([Pos2::new(sx, sep_top), Pos2::new(sx, sep_bot)], sep_stroke);
+        }
+
+        let text_shadow = Color32::from_rgba_unmultiplied(0, 0, 0, 185);
         for off in -half..=half {
             let idx = cur_idx as isize + off;
             if idx < 0 || (idx as usize) >= data.timeline.len() { continue; }
@@ -526,24 +735,24 @@ impl PlayerPane {
             // Each tracker channel centered in its own column
             for (c_i, cell) in cols.iter().enumerate() {
                 let cx = rect.left() + 8.0 + row_num_w + chan_w * (c_i as f32 + 0.5);
-                // Vertical separator line
-                clipped.line_segment(
-                    [
-                        Pos2::new(rect.left() + 8.0 + row_num_w + chan_w * (c_i as f32), y - row_h * 0.5),
-                        Pos2::new(rect.left() + 8.0 + row_num_w + chan_w * (c_i as f32), y + row_h * 0.5),
-                    ],
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(cyan.r(), cyan.g(), cyan.b(), 40)),
-                );
-
                 let has_note = !cell.starts_with("---");
                 let cell_col = if active {
                     Color32::WHITE
                 } else if has_note {
-                    Color32::from_rgb(110, 230, 255)
+                    Color32::from_rgb(130, 238, 255)
                 } else {
-                    Color32::from_rgba_unmultiplied(purple.r(), purple.g(), purple.b(), 150)
+                    Color32::from_rgba_unmultiplied(purple.r(), purple.g(), purple.b(), 170)
                 };
 
+                if active || has_note {
+                    clipped.text(
+                        Pos2::new(cx + 1.0, y + 1.0),
+                        egui::Align2::CENTER_CENTER,
+                        cell,
+                        font.clone(),
+                        text_shadow,
+                    );
+                }
                 clipped.text(
                     Pos2::new(cx, y),
                     egui::Align2::CENTER_CENTER,
@@ -594,18 +803,11 @@ impl PlayerPane {
             let shadow = Color32::from_rgba_unmultiplied(0, 0, 0, alpha);
 
             clipped.text(
-                Pos2::new(left_x + 2.0, y + 2.0),
+                Pos2::new(left_x + 1.5, y + 1.5),
                 egui::Align2::LEFT_CENTER,
                 label,
                 font.clone(),
                 shadow,
-            );
-            clipped.text(
-                Pos2::new(left_x + 0.8, y),
-                egui::Align2::LEFT_CENTER,
-                label,
-                font.clone(),
-                col,
             );
             clipped.text(
                 Pos2::new(left_x, y),
@@ -621,9 +823,14 @@ impl PlayerPane {
     pub fn paint_crt_overlay(&self, painter: &egui::Painter, rect: Rect) {
         let clipped = painter.with_clip_rect(rect);
         let scan_col = Color32::from_rgba_unmultiplied(0, 0, 0, 56);
+        let scan_w = rect.width();
         let mut y = rect.top();
         while y < rect.bottom() {
-            clipped.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], Stroke::new(1.2, scan_col));
+            clipped.rect_filled(
+                Rect::from_min_size(Pos2::new(rect.left(), y), egui::Vec2::new(scan_w, 1.0)),
+                CornerRadius::ZERO,
+                scan_col,
+            );
             y += 3.0;
         }
         clipped.rect_stroke(
@@ -632,17 +839,6 @@ impl PlayerPane {
             Stroke::new(6.0, Color32::from_rgba_unmultiplied(0, 12, 18, 110)),
             egui::StrokeKind::Inside,
         );
-    }
-
-    fn is_audio_playing(&self) -> bool {
-        let idle = self.mpv.get_property::<bool>("idle-active").unwrap_or(false)
-            || self.mpv.get_property::<bool>("eof-reached").unwrap_or(false);
-        if idle { return false; }
-        self.mpv
-            .get_property::<String>("path")
-            .ok()
-            .and_then(|p| std::path::Path::new(&p).extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()))
-            .is_some_and(|ext| matches!(ext.as_str(), "mp3" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wav" | "wma" | "alac"))
     }
 
     pub fn paint_spinning_cd(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
@@ -662,6 +858,7 @@ impl PlayerPane {
                     .args(["-y", "-i", &path_bg, "-an", "-vcodec", "png", "-frames:v", "1", "-f", "image2pipe", "-"])
                     .output();
                 if let Ok(o) = out && o.status.success() && let Ok(img) = image::load_from_memory(&o.stdout) {
+                    let img = trim_black_bars(img);
                     let side = img.width().min(img.height());
                     let square = img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side);
                     let dim = side.clamp(64, 512);
@@ -696,13 +893,39 @@ impl PlayerPane {
         {
             self.cd_tex = Some((cur_path, ctx.load_texture("spark_cd_cover", cimg, egui::TextureOptions::LINEAR)));
         }
+        let painter = painter.with_clip_rect(rect);
         let paused = self.is_paused || self.mpv.get_property::<bool>("pause").unwrap_or(false) || self.mpv.get_property::<bool>("core-idle").unwrap_or(false);
-        let t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
+        let mpv_t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+        let speed = self.mpv.get_property::<f64>("speed").unwrap_or(1.0);
+        let t = self.smooth_time(mpv_t, paused, speed);
         let angle = t * 1.85;
-        let ctr = rect.center();
-        let radius = (rect.width().min(rect.height()) * 0.42).max(24.0);
         let cyan = crate::accent_cyan();
         let purple = crate::accent_purple();
+        let green = crate::accent_green();
+        let orange = crate::accent_orange();
+        let dark_bg = crate::bg_dark();
+
+        let (samples, raw_pitch, _bass) = if paused {
+            ([0.0_f32; 256], 0.0_f32, 0.0_f32)
+        } else {
+            crate::vu_meter::latest_audio_snapshot().unwrap_or(([0.0_f32; 256], 0.0, 0.0))
+        };
+        if paused {
+            self.cd_pitch_hz = 0.0;
+        } else if raw_pitch > 32.0 && raw_pitch < 1500.0 {
+            if self.cd_pitch_hz == 0.0 || (raw_pitch - self.cd_pitch_hz).abs() > self.cd_pitch_hz * 0.18 {
+                self.cd_pitch_hz = raw_pitch;
+            } else {
+                let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
+                self.cd_pitch_hz += (raw_pitch - self.cd_pitch_hz) * (dt * 6.0).min(1.0);
+            }
+        }
+
+        let show_hud = rect.height() >= 140.0 && rect.width() >= 220.0;
+        let hud_h = 54.0_f32;
+        let ctr = rect.center();
+        let radius = (rect.width().min(rect.height()) * 0.42).max(24.0);
+
         painter.circle_filled(ctr + egui::Vec2::new(6.0, 8.0), radius * 1.01, Color32::from_rgba_unmultiplied(0, 0, 0, 140));
         if let Some((_, ref tex)) = self.cd_tex {
             let mut mesh = egui::Mesh::with_texture(tex.id());
@@ -712,7 +935,7 @@ impl PlayerPane {
             for i in 0..=segs {
                 let a = (i as f32) * std::f32::consts::TAU / (segs as f32);
                 let (ux, uy) = (a.cos(), a.sin());
-                let uv = Pos2::new(0.5 + 0.38 * (ux * ca + uy * sa), 0.5 + 0.38 * (-ux * sa + uy * ca));
+                let uv = Pos2::new(0.5 + 0.34 * (ux * ca + uy * sa), 0.5 + 0.34 * (-ux * sa + uy * ca));
                 mesh.vertices.push(egui::epaint::Vertex { pos: Pos2::new(ctr.x + ux * radius, ctr.y + uy * radius), uv, color: Color32::WHITE });
                 if i < segs {
                     mesh.add_triangle(0, (i + 1) as u32, (i + 2) as u32);
@@ -740,28 +963,165 @@ impl PlayerPane {
         painter.circle_filled(ctr, radius * 0.19, Color32::from_rgba_unmultiplied(210, 225, 240, 170));
         painter.circle_stroke(ctr, radius * 0.19, Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 180)));
         painter.circle_filled(ctr, radius * 0.085, Color32::from_rgb(10, 12, 20));
+
+        // Classic horizontal oscilloscope waveform line overlaid on top of the spinning CD
+        let wave_left = rect.left() + 8.0;
+        let wave_right = rect.right() - 8.0;
+        let wave_w = (wave_right - wave_left).max(16.0);
+        let wave_mid_y = ctr.y;
+        let wave_amp = (rect.height() * 0.14).max(12.0);
+        let wave_top_lim = rect.top() + 10.0;
+        let wave_bot_lim = if show_hud { rect.bottom() - hud_h - 6.0 } else { rect.bottom() - 10.0 };
+        painter.line_segment(
+            [Pos2::new(wave_left, wave_mid_y), Pos2::new(wave_right, wave_mid_y)],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(cyan.r(), cyan.g(), cyan.b(), 48)),
+        );
+        let mut wave_pts = Vec::with_capacity(samples.len());
+        let denom = (samples.len() - 1) as f32;
+        for (idx, &smp) in samples.iter().enumerate() {
+            let x = wave_left + (idx as f32 / denom) * wave_w;
+            let y = (wave_mid_y - smp * wave_amp * 1.45).clamp(wave_top_lim, wave_bot_lim.max(wave_top_lim));
+            if y.is_finite() {
+                wave_pts.push(Pos2::new(x, y));
+            }
+        }
+        if wave_pts.len() >= 2 {
+            painter.add(egui::Shape::line(
+                wave_pts.clone(),
+                Stroke::new(4.5, Color32::from_rgba_unmultiplied(purple.r(), purple.g(), purple.b(), 90)),
+            ));
+            painter.add(egui::Shape::line(wave_pts, Stroke::new(2.0, cyan)));
+        }
+
+        // Musical note & frequency readout underneath the CD
+        if show_hud {
+            let hud_w = (rect.width() - 28.0).clamp(210.0, 380.0);
+            let hud_rect = Rect::from_center_size(
+                Pos2::new(rect.center().x, rect.bottom() - hud_h * 0.5 - 4.0),
+                egui::Vec2::new(hud_w, 44.0),
+            );
+            painter.rect_filled(hud_rect, CornerRadius::same(8), dark_bg.linear_multiply(0.86));
+            painter.rect_stroke(
+                hud_rect,
+                CornerRadius::same(8),
+                Stroke::new(1.2, Color32::from_rgba_unmultiplied(cyan.r(), cyan.g(), cyan.b(), 85)),
+                egui::StrokeKind::Inside,
+            );
+            if self.cd_pitch_hz >= 32.0 && self.cd_pitch_hz <= 2000.0 {
+                const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+                let exact_midi = 69.0 + 12.0 * (self.cd_pitch_hz / 440.0).log2();
+                let midi = exact_midi.round() as i32;
+                let cents = (exact_midi - midi as f32) * 100.0;
+                let note = format!("{}{}", NAMES[midi.rem_euclid(12) as usize], (midi / 12) - 1);
+                let note_col = if cents.abs() < 10.0 { green } else { orange };
+
+                painter.text(
+                    Pos2::new(hud_rect.left() + 18.0, hud_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    &note,
+                    egui::FontId::monospace(28.0),
+                    note_col,
+                );
+                let bar_w = (hud_rect.width() - 196.0).clamp(36.0, 140.0);
+                let bar = Rect::from_center_size(hud_rect.center(), egui::Vec2::new(bar_w, 7.0));
+                painter.rect_filled(bar, CornerRadius::same(4), Color32::from_rgba_unmultiplied(cyan.r(), cyan.g(), cyan.b(), 38));
+                painter.line_segment(
+                    [Pos2::new(bar.center().x, bar.top() - 4.0), Pos2::new(bar.center().x, bar.bottom() + 4.0)],
+                    Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 175)),
+                );
+                let off = (cents / 50.0).clamp(-1.0, 1.0) * (bar.width() * 0.46);
+                painter.circle_filled(Pos2::new(bar.center().x + off, bar.center().y), 6.0, note_col);
+
+                painter.text(
+                    Pos2::new(hud_rect.right() - 16.0, hud_rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    format!("{:.1} Hz", self.cd_pitch_hz),
+                    egui::FontId::monospace(16.0),
+                    cyan,
+                );
+            } else {
+                painter.text(
+                    hud_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "--  •  --.- Hz",
+                    egui::FontId::monospace(16.0),
+                    Color32::from_rgb(130, 140, 170),
+                );
+            }
+        }
         if !paused { ctx.request_repaint(); }
     }
 
+    fn smooth_time(&mut self, mpv_t: f64, paused: bool, speed: f64) -> f32 {
+        let now = std::time::Instant::now();
+        let dt = self
+            .last_frame
+            .replace(now)
+            .map(|prev| (now - prev).as_secs_f32().clamp(0.0, 0.05))
+            .unwrap_or(0.0);
+        if paused || (mpv_t - self.last_mpv_t).abs() > 0.18 || self.smooth_t <= 0.0 {
+            self.smooth_t = mpv_t as f32;
+        } else {
+            let predicted = self.smooth_t + dt * (speed.clamp(0.1, 4.0) as f32);
+            let target = mpv_t as f32;
+            self.smooth_t = predicted + (target - predicted) * 0.20;
+        }
+        self.last_mpv_t = mpv_t;
+        self.smooth_t.max(0.0)
+    }
+
     pub fn paint_playback(&mut self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
-        if self.is_tracker_playing() {
+        let idle = self.mpv.get_property::<bool>("idle-active").unwrap_or(false)
+            || self.mpv.get_property::<bool>("eof-reached").unwrap_or(false);
+        let path_opt = if idle { None } else { self.mpv.get_property::<String>("path").ok() };
+        let ext_lower = path_opt
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).extension().and_then(|e| e.to_str()))
+            .map(|s| s.to_ascii_lowercase());
+        let is_tracker = ext_lower
+            .as_deref()
+            .is_some_and(|ext| matches!(ext, "mod" | "xm" | "it" | "s3m"));
+        let is_audio = ext_lower
+            .as_deref()
+            .is_some_and(|ext| matches!(ext, "mp3" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wav" | "wma" | "alac"));
+
+        if is_tracker || is_audio {
+            if self.last_vid_enabled != Some(false) {
+                let _ = self.mpv.set_property("vid", "no");
+                self.last_vid_enabled = Some(false);
+            }
+        } else if !idle && self.last_vid_enabled != Some(true) {
+            let _ = self.mpv.set_property("vid", "auto");
+            self.last_vid_enabled = Some(true);
+        } else if idle {
+            self.last_vid_enabled = None;
+        }
+
+        if is_tracker {
             let split_y = rect.top() + rect.height() * (2.0 / 3.0);
             let top_rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, split_y));
             let bot_rect = Rect::from_min_max(Pos2::new(rect.min.x, split_y + 2.0), rect.max);
             let top_painter = painter.with_clip_rect(top_rect);
             let bot_painter = painter.with_clip_rect(bot_rect);
-            let t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
+            let paused = self.is_paused
+                || self.mpv.get_property::<bool>("pause").unwrap_or(false)
+                || self.mpv.get_property::<bool>("core-idle").unwrap_or(false);
+            let mpv_t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+            let speed = self.mpv.get_property::<f64>("speed").unwrap_or(1.0);
+            let t = self.smooth_time(mpv_t, paused, speed);
             self.paint_dot_tunnel(&top_painter, top_rect, t);
             if (t * 0.95).sin() >= 0.0 {
                 self.paint_instrument_credits(&top_painter, top_rect, t);
-                self.paint_shaded_cube(ctx, &top_painter, top_rect);
+                self.paint_shaded_cube_at(ctx, &top_painter, top_rect, t, paused);
             } else {
-                self.paint_shaded_cube(ctx, &top_painter, top_rect);
+                self.paint_shaded_cube_at(ctx, &top_painter, top_rect, t, paused);
                 self.paint_instrument_credits(&top_painter, top_rect, t);
             }
-            self.paint_tracker_sheet(&bot_painter, bot_rect);
+            if let Some(ref cur_path) = path_opt {
+                self.paint_tracker_sheet_at(&bot_painter, bot_rect, cur_path, t);
+            }
             self.paint_crt_overlay(painter, rect);
-        } else if self.is_audio_playing() {
+        } else if is_audio {
             self.paint_spinning_cd(ctx, painter, rect);
         } else {
             self.paint_video_in_rect(painter, rect);
@@ -817,6 +1177,182 @@ struct ModTrackerData {
     path: String,
     instruments: Vec<String>,
     timeline: Vec<(f32, usize, usize, Vec<String>)>,
+}
+
+fn trim_black_bars(img: image::DynamicImage) -> image::DynamicImage {
+    let (w, h) = (img.width(), img.height());
+    if w < 16 || h < 16 {
+        return img;
+    }
+    let rgb = img.to_rgb8();
+    let is_row_dark = |y: u32| -> bool {
+        let step = (w / 32).max(1);
+        let mut bright = 0u32;
+        let mut total = 0u32;
+        let mut x = 0u32;
+        while x < w {
+            let p = rgb.get_pixel(x, y);
+            let luma = (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000;
+            if luma > 24 {
+                bright += 1;
+            }
+            total += 1;
+            x += step;
+        }
+        bright * 100 < total * 6
+    };
+    let is_col_dark = |x: u32| -> bool {
+        let step = (h / 32).max(1);
+        let mut bright = 0u32;
+        let mut total = 0u32;
+        let mut y = 0u32;
+        while y < h {
+            let p = rgb.get_pixel(x, y);
+            let luma = (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000;
+            if luma > 24 {
+                bright += 1;
+            }
+            total += 1;
+            y += step;
+        }
+        bright * 100 < total * 6
+    };
+
+    let max_y_trim = (h * 28) / 100;
+    let max_x_trim = (w * 28) / 100;
+    let mut top = 0u32;
+    while top < max_y_trim && is_row_dark(top) {
+        top += 1;
+    }
+    let mut bot = h;
+    while bot > h.saturating_sub(max_y_trim) && bot > top + 16 && is_row_dark(bot - 1) {
+        bot -= 1;
+    }
+    let mut left = 0u32;
+    while left < max_x_trim && is_col_dark(left) {
+        left += 1;
+    }
+    let mut right = w;
+    while right > w.saturating_sub(max_x_trim) && right > left + 16 && is_col_dark(right - 1) {
+        right -= 1;
+    }
+
+    let tw = right.saturating_sub(left);
+    let th = bot.saturating_sub(top);
+    drop(rgb);
+    if tw >= 32 && th >= 32 && (top > 0 || bot < h || left > 0 || right < w) {
+        img.crop_imm(left, top, tw, th)
+    } else {
+        img
+    }
+}
+
+fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let inv = 1.0 - t;
+    Color32::from_rgb(
+        (a.r() as f32 * inv + b.r() as f32 * t).round().clamp(0.0, 255.0) as u8,
+        (a.g() as f32 * inv + b.g() as f32 * t).round().clamp(0.0, 255.0) as u8,
+        (a.b() as f32 * inv + b.b() as f32 * t).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+fn tracker_channel_level(
+    timeline: &[(f32, usize, usize, Vec<String>)],
+    sample_idx: usize,
+    ch: usize,
+    t: f32,
+) -> f32 {
+    let mut i = sample_idx as isize;
+    let mut vol_mul = 1.0_f32;
+    let mut saw_vol = false;
+    let mut stepped = 0usize;
+    while i >= 0 && stepped < 24 {
+        let (row_t, _, _, ref cols) = timeline[i as usize];
+        let age = t - row_t;
+        if age > 1.8 {
+            break;
+        }
+        if age >= 0.0 {
+            if let Some(cell) = cols.get(ch) {
+                if cell == "--- -- ---" {
+                    i -= 1;
+                    stepped += 1;
+                    continue;
+                }
+                let mut parts = cell.split_whitespace();
+                let note = parts.next().unwrap_or("---");
+                let smp = parts.next().unwrap_or("--");
+                let fx = parts.next().unwrap_or("---");
+
+                if !saw_vol && fx.starts_with('C') {
+                    if let Some(hex) = fx.get(1..3) {
+                        if let Ok(v) = u8::from_str_radix(hex, 16) {
+                            vol_mul = (v as f32 / 64.0).clamp(0.0, 1.0);
+                            saw_vol = true;
+                        }
+                    }
+                }
+
+                if note.starts_with("===") {
+                    let rel = (-age * 9.5).exp() * 0.25 * vol_mul;
+                    return rel.clamp(0.0, 1.0);
+                }
+                if !note.starts_with("---") {
+                    let attack = if age < 0.025 { 0.72 + (age / 0.025) * 0.28 } else { 1.0 };
+                    let base = if saw_vol {
+                        vol_mul
+                    } else {
+                        let s_hash = smp
+                            .bytes()
+                            .fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
+                        0.78 + ((s_hash % 5) as f32) * 0.05
+                    };
+                    let vibrato = if fx.starts_with('0') || fx.starts_with('4') || fx.starts_with('7') {
+                        0.04 * (t * 18.0 + ch as f32).sin()
+                    } else {
+                        0.0
+                    };
+                    let env = (-age * 2.15).exp();
+                    return ((base * attack * env) + vibrato * env).clamp(0.0, 1.0);
+                }
+            }
+        }
+        i -= 1;
+        stepped += 1;
+    }
+    0.0
+}
+
+fn tracker_channel_vu(
+    timeline: &[(f32, usize, usize, Vec<String>)],
+    cur_idx: usize,
+    ch: usize,
+    wrapped: f32,
+) -> (f32, f32) {
+    let cur = tracker_channel_level(timeline, cur_idx, ch, wrapped);
+    let mut peak = cur;
+    let mut p_idx = cur_idx;
+    for k in 1..=4_u32 {
+        let dt = (k as f32) * 0.08;
+        let pt = wrapped - dt;
+        if pt < 0.0 {
+            break;
+        }
+        while p_idx > 0 && timeline[p_idx].0 > pt {
+            p_idx -= 1;
+        }
+        let lvl = tracker_channel_level(timeline, p_idx, ch, pt);
+        let decayed = if dt <= 0.22 {
+            lvl
+        } else {
+            (lvl - (dt - 0.22) * 1.35).max(0.0)
+        };
+        if decayed > peak {
+            peak = decayed;
+        }
+    }
+    (cur, peak.clamp(0.0, 1.0))
 }
 
 fn period_to_note(period: u16) -> &'static str {

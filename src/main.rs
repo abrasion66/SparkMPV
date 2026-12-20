@@ -12,25 +12,29 @@ mod fullscreen_overlay;
 mod lang;
 mod library;
 mod menu;
+mod mpris;
 mod other;
 mod player;
 mod playlist;
 mod playlist_overlay;
 mod search;
+mod skip;
 mod vu_meter;
 
 use config::AppConfig;
 use controls::{ControlAction, ControlsPane};
 use explorer::ExplorerPane;
-use fullscreen::{FullscreenState, ViewMode};
+use fullscreen::{FullscreenKeyAction, FullscreenState, ViewMode};
 use fullscreen_control::FullscreenControls;
 use fullscreen_overlay::FullscreenOverlay;
 use lang::LangManager;
-use menu::{MenuAction, MenuBar};
+use menu::{MenuAction, MenuBar, UiLayout};
+use mpris::{ArtPalette, MprisCommand, MprisPlaybackStatus, MprisService, MprisSnapshot};
 use other::OtherPane;
 use player::PlayerPane;
 use playlist::{PlaylistAction, PlaylistPane};
 use playlist_overlay::PlaylistOverlay;
+use skip::SkipManager;
 
 use eframe::egui::{self, Color32, Key, Vec2};
 use libmpv2::Mpv;
@@ -65,6 +69,20 @@ impl ActivePane {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClassicSidePanel {
+    None,
+    Playlist,
+    Explorer,
+}
+
+struct OsdMessage {
+    text: String,
+    bar_ratio: Option<f32>,
+    accent: Color32,
+    shown_at: std::time::Instant,
+}
+
 pub struct SparkPlayerApp {
     mpv: Arc<Mpv>,
     config: AppConfig,
@@ -82,10 +100,21 @@ pub struct SparkPlayerApp {
     active_pane: ActivePane,
     pending_seek: Option<f64>,
     last_saved_pos: f64,
+    osd: Option<OsdMessage>,
+    seek_dir: i8,
+    seek_streak: u32,
+    last_seek_at: Option<std::time::Instant>,
+    mpris: MprisService,
+    mpris_track_seq: u64,
+    mpris_last_path: String,
+    classic_side: ClassicSidePanel,
+    skip: SkipManager,
+    fs_return_layout: UiLayout,
+    last_classic_video_rect: Option<egui::Rect>,
 }
 
 impl SparkPlayerApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, cli: CliArgs) -> Self {
         let config = AppConfig::load();
         set_active_theme(&config.theme);
         setup_theme(&cc.egui_ctx);
@@ -104,17 +133,34 @@ impl SparkPlayerApp {
         let _ = mpv.set_property("volume", controls.volume as i64);
 
         let player = PlayerPane::new(cc, Arc::clone(&mpv));
-        let explorer = ExplorerPane::new(Some(config.last_dir.clone()), config.filter_audio, config.filter_video);
+        let start_dir = cli
+            .initial_dir
+            .clone()
+            .unwrap_or_else(|| config.last_dir.clone());
+        let explorer = ExplorerPane::new(Some(start_dir), config.filter_audio, config.filter_video);
         let mut playlist = PlaylistPane::new();
         let (saved_items, saved_sel) = AppConfig::load_playlist();
         playlist.items = saved_items;
-        playlist.selected_idx = saved_sel;
+        playlist.selected_idx = saved_sel.min(playlist.items.len().saturating_sub(1));
+        playlist.focus_selected();
 
-        Self {
+        let saved_pl_open = menu::load_playlist_open();
+        let mut pl_overlay = PlaylistOverlay::new();
+        pl_overlay.visible = saved_pl_open;
+        let initial_active_pane = if !playlist.items.is_empty() {
+            ActivePane::Playlist
+        } else {
+            ActivePane::Explorer
+        };
+
+        let menu = MenuBar::new();
+        let initial_layout = menu.layout;
+
+        let mut app = Self {
             mpv,
             config,
             lang,
-            menu: MenuBar::new(),
+            menu,
             playlist,
             explorer,
             player,
@@ -123,11 +169,68 @@ impl SparkPlayerApp {
             fullscreen: FullscreenState::new(),
             fs_controls: FullscreenControls::new(),
             fs_overlay: FullscreenOverlay::new(),
-            pl_overlay: PlaylistOverlay::new(),
-            active_pane: ActivePane::Explorer,
+            pl_overlay,
+            active_pane: initial_active_pane,
             pending_seek: None,
             last_saved_pos: -1.0,
+            osd: None,
+            seek_dir: 0,
+            seek_streak: 0,
+            last_seek_at: None,
+            mpris: MprisService::start(),
+            mpris_track_seq: 0,
+            mpris_last_path: String::new(),
+            classic_side: if saved_pl_open {
+                ClassicSidePanel::Playlist
+            } else {
+                ClassicSidePanel::None
+            },
+            skip: SkipManager::load(),
+            fs_return_layout: initial_layout,
+            last_classic_video_rect: None,
+        };
+
+        if !cli.files.is_empty() {
+            if cli.single_file_direct() {
+                let path = &cli.files[0];
+                app.playlist.current_index = None;
+                let _ = app
+                    .mpv
+                    .command("loadfile", &[&path.to_string_lossy(), "replace"]);
+                let _ = app.mpv.set_property("pause", false);
+                app.player.is_paused = false;
+                app.pending_seek = app
+                    .config
+                    .get_timestamp(path)
+                    .filter(|t| t.pos > 1.0)
+                    .map(|t| t.pos);
+                app.last_saved_pos = -1.0;
+            } else {
+                let start_idx = if cli.append {
+                    let first_new = app.playlist.items.len();
+                    let first_path = cli.files[0].clone();
+                    for path in cli.files {
+                        if !app.playlist.items.contains(&path) {
+                            app.playlist.items.push(path);
+                        }
+                    }
+                    app.playlist
+                        .items
+                        .iter()
+                        .position(|p| p == &first_path)
+                        .unwrap_or(first_new.min(app.playlist.items.len().saturating_sub(1)))
+                } else {
+                    app.playlist.items = cli.files;
+                    0
+                };
+                app.playlist.selected_idx = start_idx;
+                app.config
+                    .save_playlist(&app.playlist.items, app.playlist.selected_idx);
+                app.play_index(start_idx);
+            }
         }
+
+        app
     }
 
     fn compute_left_col_width(&self, ctx: &egui::Context, total_width: f32) -> f32 {
@@ -197,7 +300,7 @@ impl SparkPlayerApp {
             .collect()
     }
 
-    fn extract_series_stem(path: &std::path::Path) -> String {
+    pub(crate) fn extract_series_stem(path: &std::path::Path) -> String {
         let raw_full = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -282,7 +385,7 @@ impl SparkPlayerApp {
         }
     }
 
-    fn is_similar_title(stem_a: &str, stem_b: &str) -> bool {
+    pub(crate) fn is_similar_title(stem_a: &str, stem_b: &str) -> bool {
         if stem_a == stem_b {
             return true;
         }
@@ -409,6 +512,10 @@ impl SparkPlayerApp {
         if let Some(path) = self.playlist.items.get(idx).cloned() {
             self.playlist.current_index = Some(idx);
             self.playlist.selected_idx = idx;
+            self.playlist.focus_selected();
+            self.playlist.next_shuffle_idx = None;
+            self.playlist.ensure_next_shuffle();
+            self.config.save_playlist(&self.playlist.items, idx);
             let _ = self
                 .mpv
                 .command("loadfile", &[&path.to_string_lossy(), "replace"]);
@@ -420,23 +527,20 @@ impl SparkPlayerApp {
                 .filter(|t| t.pos > 1.0)
                 .map(|t| t.pos);
             self.last_saved_pos = -1.0;
+            self.skip.reset_skip_guard();
         }
     }
 
     fn play_direct_file(&mut self, path: PathBuf) {
-        self.save_current_timestamp();
-        self.playlist.current_index = None;
-        let _ = self
-            .mpv
-            .command("loadfile", &[&path.to_string_lossy(), "replace"]);
-        let _ = self.mpv.set_property("pause", false);
-        self.player.is_paused = false;
-        self.pending_seek = self
-            .config
-            .get_timestamp(&path)
-            .filter(|t| t.pos > 1.0)
-            .map(|t| t.pos);
-        self.last_saved_pos = -1.0;
+        let idx = if let Some(pos) = self.playlist.items.iter().position(|p| p == &path) {
+            pos
+        } else {
+            let new_idx = self.playlist.items.len();
+            self.playlist.items.push(path);
+            new_idx
+        };
+        self.config.save_playlist(&self.playlist.items, idx);
+        self.play_index(idx);
     }
 
     fn stop_playback(&mut self) {
@@ -478,15 +582,26 @@ impl SparkPlayerApp {
             }
             ControlAction::Next => {
                 if let Some(c) = self.playlist.current_index {
-                    if c + 1 < self.playlist.items.len() {
-                        self.play_index(c + 1);
+                    if let Some(next_idx) = self.playlist.pick_next_index(c) {
+                        self.play_index(next_idx);
                     }
                 } else if !self.playlist.items.is_empty() {
-                    self.play_index(
-                        self.playlist
-                            .selected_idx
-                            .min(self.playlist.items.len() - 1),
-                    );
+                    if self.playlist.shuffle {
+                        self.playlist.ensure_next_shuffle();
+                        if let Some(idx) = self
+                            .playlist
+                            .next_shuffle_idx
+                            .or_else(|| self.playlist.pick_random_index(None))
+                        {
+                            self.play_index(idx);
+                        }
+                    } else {
+                        self.play_index(
+                            self.playlist
+                                .selected_idx
+                                .min(self.playlist.items.len() - 1),
+                        );
+                    }
                 }
             }
         }
@@ -507,16 +622,91 @@ impl SparkPlayerApp {
         }
     }
 
+    fn current_media_path(&self) -> Option<PathBuf> {
+        if let Some(idx) = self.playlist.current_index
+            && let Some(p) = self.playlist.items.get(idx)
+        {
+            return Some(p.clone());
+        }
+        let raw = self.mpv.get_property::<String>("path").unwrap_or_default();
+        if raw.is_empty() {
+            None
+        } else {
+            Some(detect::resolve_real_path(std::path::Path::new(&raw)))
+        }
+    }
+
+    fn bar_preview_path(&self) -> Option<PathBuf> {
+        self.current_media_path()
+            .or_else(|| self.playlist.items.get(self.playlist.selected_idx).cloned())
+    }
+
+    fn handle_menu_action(&mut self, ctx: &egui::Context, menu_action: MenuAction) {
+        match menu_action {
+            MenuAction::Quit => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            MenuAction::SetGrid => {
+                self.menu.layout = UiLayout::SparkGrid;
+                self.menu.layout.save();
+                self.fs_overlay.set_active(ctx, false);
+                self.fullscreen.set_mode(ctx, ViewMode::Normal);
+            }
+            MenuAction::SetWindowed => {
+                self.menu.layout = UiLayout::Classic;
+                self.menu.layout.save();
+                self.fs_overlay.set_active(ctx, false);
+                self.fullscreen.set_mode(ctx, ViewMode::Normal);
+            }
+            MenuAction::SetOverlay => {
+                self.menu.layout = UiLayout::SparkGrid;
+                self.fullscreen.set_mode(ctx, ViewMode::Normal);
+                self.fs_overlay.set_active(ctx, true);
+            }
+            MenuAction::SetFullscreen => {
+                self.fs_return_layout = self.menu.layout;
+                self.fs_overlay.set_active(ctx, false);
+                self.fullscreen.set_mode(ctx, ViewMode::Fullscreen);
+            }
+        }
+    }
+
     fn sync_playback_state(&mut self) {
         if let Some(seek_target) = self.pending_seek {
             let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
             let cur_pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
             let seeking = self.mpv.get_property::<bool>("seeking").unwrap_or(false);
             if dur > 0.0 && !seeking && cur_pos < 1.5 {
+                let effective_target = if let Some(path) = self.current_media_path()
+                    && let Some(skip_to) = self.skip.check_autoskip(&path, seek_target, dur)
+                {
+                    if skip_to >= dur - 0.1 {
+                        self.pending_seek = None;
+                        self.config.update_timestamp(&path, dur, dur);
+                        if let Some(idx) = self.playlist.current_index
+                            && let Some(next_idx) = self.playlist.pick_next_index(idx)
+                        {
+                            self.play_index(next_idx);
+                        } else {
+                            self.stop_playback();
+                        }
+                        return;
+                    }
+                    self.show_osd(
+                        format!("⏭ {}", self.lang.entry("Skip").label),
+                        None,
+                        accent_orange(),
+                    );
+                    skip_to
+                } else {
+                    seek_target
+                };
                 let _ = self
                     .mpv
-                    .command("seek", &[&seek_target.to_string(), "absolute"]);
+                    .command("seek", &[&effective_target.to_string(), "absolute+exact"]);
                 self.pending_seek = None;
+                self.last_saved_pos = effective_target;
+                return;
             }
         }
 
@@ -530,8 +720,8 @@ impl SparkPlayerApp {
                     let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
                     self.config.update_timestamp(&path, dur, dur);
                 }
-                if idx + 1 < self.playlist.items.len() {
-                    self.play_index(idx + 1);
+                if let Some(next_idx) = self.playlist.pick_next_index(idx) {
+                    self.play_index(next_idx);
                 } else {
                     self.stop_playback();
                 }
@@ -541,22 +731,141 @@ impl SparkPlayerApp {
             if !self.player.is_paused {
                 let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
                 let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
-                if dur > 0.0
-                    && (pos - self.last_saved_pos).abs() >= 3.0
-                    && let Some(path) = self.playlist.items.get(idx).cloned()
-                {
-                    self.config.update_timestamp(&path, pos, dur);
-                    self.last_saved_pos = pos;
+                let seeking = self.mpv.get_property::<bool>("seeking").unwrap_or(false);
+                if let Some(path) = self.playlist.items.get(idx).cloned() {
+                    if self.pending_seek.is_none()
+                        && !seeking
+                        && let Some(target) = self.skip.check_autoskip(&path, pos, dur)
+                    {
+                        if target >= dur - 0.1 {
+                            self.config.update_timestamp(&path, dur, dur);
+                            if let Some(next_idx) = self.playlist.pick_next_index(idx) {
+                                self.play_index(next_idx);
+                            } else {
+                                self.stop_playback();
+                            }
+                            return;
+                        }
+                        let _ = self
+                            .mpv
+                            .command("seek", &[&target.to_string(), "absolute+exact"]);
+                        self.show_osd(
+                            format!("⏭ {}", self.lang.entry("Skip").label),
+                            None,
+                            accent_orange(),
+                        );
+                        self.last_saved_pos = target;
+                        return;
+                    }
+                    if dur > 0.0 && (pos - self.last_saved_pos).abs() >= 3.0 {
+                        self.config.update_timestamp(&path, pos, dur);
+                        self.last_saved_pos = pos;
+                    }
+                }
+            }
+        } else {
+            let raw = self.mpv.get_property::<String>("path").unwrap_or_default();
+            if !raw.is_empty() {
+                let path = detect::resolve_real_path(std::path::Path::new(&raw));
+                let eof = self
+                    .mpv
+                    .get_property::<bool>("eof-reached")
+                    .unwrap_or(false);
+                if eof {
+                    let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
+                    if dur > 0.0 {
+                        self.config.update_timestamp(&path, dur, dur);
+                    }
+                    self.stop_playback();
+                    return;
+                }
+                if !self.player.is_paused {
+                    let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+                    let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
+                    let seeking = self.mpv.get_property::<bool>("seeking").unwrap_or(false);
+                    if self.pending_seek.is_none()
+                        && !seeking
+                        && let Some(target) = self.skip.check_autoskip(&path, pos, dur)
+                    {
+                        if target >= dur - 0.1 {
+                            if dur > 0.0 {
+                                self.config.update_timestamp(&path, dur, dur);
+                            }
+                            self.stop_playback();
+                            return;
+                        }
+                        let _ = self
+                            .mpv
+                            .command("seek", &[&target.to_string(), "absolute+exact"]);
+                        self.show_osd(
+                            format!("⏭ {}", self.lang.entry("Skip").label),
+                            None,
+                            accent_orange(),
+                        );
+                        self.last_saved_pos = target;
+                        return;
+                    }
+                    if dur > 0.0 && (pos - self.last_saved_pos).abs() >= 3.0 {
+                        self.config.update_timestamp(&path, pos, dur);
+                        self.last_saved_pos = pos;
+                    }
                 }
             }
         }
     }
 
     fn handle_global_keyboard(&mut self, ui: &mut egui::Ui) {
+        let toggle_help = ui.input(|i| {
+            i.key_pressed(Key::F1) && !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.command
+        });
+        if toggle_help {
+            self.menu.toggle_help();
+            return;
+        }
+        if self.menu.show_help {
+            return;
+        }
+
+        if self.skip.open {
+            let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+            if esc {
+                let current_path = self.current_media_path();
+                self.skip
+                    .close(current_path.as_deref(), &self.mpv, &mut self.player.is_paused);
+                return;
+            }
+        }
+
         self.fs_overlay.handle_keyboard(ui);
-        if !self.fs_overlay.active && !self.explorer.search.active && !self.explorer.is_renaming()
+        if !self.fs_overlay.active
+            && !self.skip.open
+            && !self.explorer.search.active
+            && !self.explorer.is_renaming()
+            && let Some(key_act) = self.fullscreen.handle_keyboard(ui)
         {
-            self.fullscreen.handle_keyboard(ui);
+            match key_act {
+                FullscreenKeyAction::ExitFullscreen => {
+                    self.menu.layout = self.fs_return_layout;
+                    self.fullscreen.set_mode(ui.ctx(), ViewMode::Normal);
+                }
+                FullscreenKeyAction::CycleNext => {
+                    if self.fullscreen.is_fullscreen() {
+                        // Fullscreen -> 2×2
+                        self.menu.layout = UiLayout::SparkGrid;
+                        self.menu.layout.save();
+                        self.fs_return_layout = UiLayout::SparkGrid;
+                        self.fullscreen.set_mode(ui.ctx(), ViewMode::Normal);
+                    } else if self.menu.layout == UiLayout::SparkGrid {
+                        // 2×2 -> Windowed (Classic)
+                        self.menu.layout = UiLayout::Classic;
+                        self.menu.layout.save();
+                    } else {
+                        // Windowed (Classic) -> Fullscreen
+                        self.fs_return_layout = UiLayout::Classic;
+                        self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
+                    }
+                }
+            }
         }
 
         let in_expanded_view = self.fullscreen.mode != ViewMode::Normal;
@@ -578,10 +887,189 @@ impl SparkPlayerApp {
         }
 
         if in_expanded_view {
-            if self.pl_overlay.visible && self.fs_controls.controls_visible {
-                let act = ui.input_mut(|i| { if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) { self.playlist.undo(); } self.playlist.handle_keyboard(i) });
+            let pl_overlay_active =
+                self.pl_overlay.visible && self.fs_controls.controls_visible;
+            if pl_overlay_active && !self.pl_overlay.show_explorer {
+                let act = ui.input_mut(|i| {
+                    if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
+                        self.playlist.undo();
+                    }
+                    self.playlist.handle_keyboard(i)
+                });
                 if let Some(a) = act {
                     self.handle_playlist_action(a);
+                }
+            }
+
+            if !ui.ctx().egui_wants_keyboard_input() {
+                let mut seek_dir_req: i8 = 0;
+                let mut vol_delta = 0.0_f64;
+                let mut toggle_mute = false;
+                let mut speed_delta = 0.0_f64;
+                let mut reset_speed = false;
+
+                ui.input(|i| {
+                    let no_mod = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.command;
+                    if !no_mod {
+                        return;
+                    }
+
+                    if i.key_pressed(Key::ArrowLeft) {
+                        seek_dir_req = -1;
+                    } else if i.key_pressed(Key::ArrowRight) {
+                        seek_dir_req = 1;
+                    }
+
+                    if !pl_overlay_active {
+                        if i.key_pressed(Key::ArrowUp) {
+                            vol_delta = 5.0;
+                        } else if i.key_pressed(Key::ArrowDown) {
+                            vol_delta = -5.0;
+                        }
+                    }
+
+                    for ev in &i.events {
+                        match ev {
+                            egui::Event::Key {
+                                key: Key::M,
+                                pressed: true,
+                                repeat: false,
+                                modifiers,
+                                ..
+                            } if !modifiers.ctrl && !modifiers.alt && !modifiers.command => {
+                                toggle_mute = true;
+                            }
+                            egui::Event::Key {
+                                key: Key::Plus | Key::Equals,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } if !modifiers.ctrl && !modifiers.alt && !modifiers.command => {
+                                speed_delta = 0.1;
+                            }
+                            egui::Event::Key {
+                                key: Key::Minus,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } if !modifiers.ctrl && !modifiers.alt && !modifiers.command => {
+                                speed_delta = -0.1;
+                            }
+                            egui::Event::Key {
+                                key: Key::Num0,
+                                pressed: true,
+                                repeat: false,
+                                modifiers,
+                                ..
+                            } if !modifiers.ctrl && !modifiers.alt && !modifiers.command => {
+                                reset_speed = true;
+                            }
+                            egui::Event::Text(text) => match text.as_str() {
+                                "+" => speed_delta = 0.1,
+                                "-" => speed_delta = -0.1,
+                                "0" => reset_speed = true,
+                                _ => {}
+                            },
+                            _ => {}
+                        }
+                    }
+                });
+
+                let mut changed = false;
+
+                if seek_dir_req != 0 {
+                    const SEEK_ESCALATE_WINDOW_SECS: f32 = 0.55;
+                    let continuing = self.seek_dir == seek_dir_req
+                        && self
+                            .last_seek_at
+                            .is_some_and(|t| t.elapsed().as_secs_f32() <= SEEK_ESCALATE_WINDOW_SECS);
+                    if continuing {
+                        self.seek_streak = (self.seek_streak + 1).min(6);
+                    } else {
+                        self.seek_dir = seek_dir_req;
+                        self.seek_streak = 1;
+                    }
+                    self.last_seek_at = Some(std::time::Instant::now());
+
+                    let step_secs = (self.seek_streak as i64) * 5;
+                    let arg = (step_secs * (seek_dir_req as i64)).to_string();
+                    let _ = self.mpv.command("seek", &[arg.as_str(), "relative"]);
+                    let pos_s = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+                    self.mpris.notify_seeked((pos_s.max(0.0) * 1_000_000.0) as i64);
+                    let label = if seek_dir_req > 0 {
+                        format!("{} +{}s", self.lang.t("Forward"), step_secs)
+                    } else {
+                        format!("{} -{}s", self.lang.t("Back"), step_secs)
+                    };
+                    self.show_osd(label, None, accent_cyan());
+                    changed = true;
+                }
+
+                if vol_delta != 0.0 {
+                    let new_vol = (self.controls.volume + vol_delta).clamp(0.0, 100.0).round();
+                    self.controls.volume = new_vol;
+                    if new_vol > 0.0 {
+                        self.controls.prev_volume = new_vol;
+                        let _ = self.mpv.set_property("mute", false);
+                    } else {
+                        let _ = self.mpv.set_property("mute", true);
+                    }
+                    let _ = self.mpv.set_property("volume", new_vol);
+                    let accent = if new_vol <= 0.01 {
+                        accent_red()
+                    } else {
+                        Color32::from_rgb(64, 224, 96)
+                    };
+                    self.show_osd(
+                        format!("{}%", new_vol as i32),
+                        Some((new_vol / 100.0).clamp(0.0, 1.0) as f32),
+                        accent,
+                    );
+                    changed = true;
+                }
+
+                if toggle_mute {
+                    let is_muted = self.controls.volume <= 0.01;
+                    if is_muted {
+                        self.controls.volume = if self.controls.prev_volume > 1.0 {
+                            self.controls.prev_volume
+                        } else {
+                            80.0
+                        };
+                        let _ = self.mpv.set_property("mute", false);
+                        self.show_osd(
+                            format!("{}%", self.controls.volume as i32),
+                            Some((self.controls.volume / 100.0).clamp(0.0, 1.0) as f32),
+                            Color32::from_rgb(64, 224, 96),
+                        );
+                    } else {
+                        self.controls.prev_volume = self.controls.volume;
+                        self.controls.volume = 0.0;
+                        let _ = self.mpv.set_property("mute", true);
+                        let muted_label = self.lang.t("MUTED");
+                        self.show_osd(muted_label, Some(0.0), accent_red());
+                    }
+                    let _ = self.mpv.set_property("volume", self.controls.volume);
+                    changed = true;
+                }
+
+                if reset_speed {
+                    let _ = self.mpv.set_property("speed", 1.0_f64);
+                    let label = format!("{} 1.0x", self.lang.t("Speed"));
+                    self.show_osd(label, None, accent_cyan());
+                    changed = true;
+                } else if speed_delta != 0.0 {
+                    let current_speed = self.mpv.get_property::<f64>("speed").unwrap_or(1.0);
+                    let new_speed =
+                        ((current_speed + speed_delta).clamp(0.1, 4.0) * 10.0).round() / 10.0;
+                    let _ = self.mpv.set_property("speed", new_speed);
+                    let label = format!("{} {:.1}x", self.lang.t("Speed"), new_speed);
+                    self.show_osd(label, None, accent_cyan());
+                    changed = true;
+                }
+
+                if changed {
+                    ui.ctx().request_repaint();
                 }
             }
             return;
@@ -603,6 +1091,616 @@ impl SparkPlayerApp {
             ActivePane::Player | ActivePane::Other => {}
         }
     }
+
+    fn show_osd(&mut self, text: impl Into<String>, bar_ratio: Option<f32>, accent: Color32) {
+        self.osd = Some(OsdMessage {
+            text: text.into(),
+            bar_ratio,
+            accent,
+            shown_at: std::time::Instant::now(),
+        });
+    }
+
+    fn paint_video_osd(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        fn with_alpha(c: Color32, a: f32) -> Color32 {
+            Color32::from_rgba_unmultiplied(
+                c.r(),
+                c.g(),
+                c.b(),
+                (c.a() as f32 * a.clamp(0.0, 1.0)) as u8,
+            )
+        }
+
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("spark_video_osd"),
+        ));
+
+        // Persistent TV-style MUTE indicator in the top-right corner
+        if self.controls.volume <= 0.01 {
+            let badge_size = Vec2::new(112.0, 36.0);
+            let badge_rect = egui::Rect::from_min_size(
+                egui::Pos2::new(rect.right() - badge_size.x - 24.0, rect.top() + 24.0),
+                badge_size,
+            );
+            let red = accent_red();
+            painter.rect_filled(
+                badge_rect,
+                egui::CornerRadius::same(8),
+                Color32::from_rgba_unmultiplied(18, 18, 28, 220),
+            );
+            painter.rect_stroke(
+                badge_rect,
+                egui::CornerRadius::same(8),
+                egui::Stroke::new(1.5, with_alpha(red, 0.9)),
+                egui::StrokeKind::Inside,
+            );
+
+            // Minimal speaker-off vector icon
+            let ic = egui::Pos2::new(badge_rect.left() + 22.0, badge_rect.center().y);
+            painter.rect_filled(
+                egui::Rect::from_center_size(ic + Vec2::new(-5.0, 0.0), Vec2::new(5.0, 8.0)),
+                egui::CornerRadius::same(1),
+                red,
+            );
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    ic + Vec2::new(-3.0, -4.0),
+                    ic + Vec2::new(2.0, -8.0),
+                    ic + Vec2::new(2.0, 8.0),
+                    ic + Vec2::new(-3.0, 4.0),
+                ],
+                red,
+                egui::Stroke::NONE,
+            ));
+            let x_c = ic + Vec2::new(7.5, 0.0);
+            let slash = egui::Stroke::new(2.0, red);
+            painter.line_segment([x_c + Vec2::new(-3.5, -3.5), x_c + Vec2::new(3.5, 3.5)], slash);
+            painter.line_segment([x_c + Vec2::new(-3.5, 3.5), x_c + Vec2::new(3.5, -3.5)], slash);
+
+            let mute_text = self.lang.t("MUTE");
+            painter.text(
+                egui::Pos2::new(badge_rect.left() + 44.0, badge_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                &mute_text,
+                egui::FontId::proportional(16.0),
+                Color32::from_rgb(250, 250, 255),
+            );
+        }
+
+        // Temporary center OSD banner
+        const OSD_DURATION: f32 = 1.4;
+        const OSD_FADE: f32 = 0.4;
+
+        let mut clear_osd = false;
+        if let Some(osd) = &self.osd {
+            let elapsed = osd.shown_at.elapsed().as_secs_f32();
+            if elapsed >= OSD_DURATION {
+                clear_osd = true;
+            } else {
+                let alpha = if elapsed > OSD_DURATION - OSD_FADE {
+                    ((OSD_DURATION - elapsed) / OSD_FADE).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                ctx.request_repaint_after(std::time::Duration::from_millis(33));
+
+                if let Some(ratio) = osd.bar_ratio {
+                    // Frameless TV-style volume OSD: just the percentage and 20 vertical green bars
+                    const SEGMENTS: usize = 20;
+                    let active_count =
+                        (ratio.clamp(0.0, 1.0) * SEGMENTS as f32).round() as usize;
+                    let max_w = (rect.width() - 48.0).max(100.0);
+                    let gap = 5.0_f32;
+                    let seg_w = ((max_w - gap * (SEGMENTS as f32 - 1.0)) / SEGMENTS as f32)
+                        .clamp(3.0, 8.0);
+                    let total_bars_w =
+                        SEGMENTS as f32 * seg_w + (SEGMENTS as f32 - 1.0) * gap;
+                    let bar_h = 26.0_f32;
+                    let start_x = rect.center().x - total_bars_w * 0.5;
+                    let bar_top = rect.center().y + 4.0;
+                    let text_pos = egui::Pos2::new(rect.center().x, bar_top - 22.0);
+                    let tv_green = Color32::from_rgb(64, 232, 98);
+                    let shadow_col =
+                        Color32::from_rgba_unmultiplied(0, 0, 0, (195.0 * alpha) as u8);
+                    let muted_text = self.lang.t("MUTED");
+                    let text_col = if active_count == 0 && osd.text == muted_text {
+                        with_alpha(accent_red(), alpha)
+                    } else {
+                        Color32::from_rgba_unmultiplied(238, 255, 240, (255.0 * alpha) as u8)
+                    };
+
+                    painter.text(
+                        text_pos + Vec2::new(1.5, 1.5),
+                        egui::Align2::CENTER_CENTER,
+                        &osd.text,
+                        egui::FontId::proportional(26.0),
+                        shadow_col,
+                    );
+                    painter.text(
+                        text_pos,
+                        egui::Align2::CENTER_CENTER,
+                        &osd.text,
+                        egui::FontId::proportional(26.0),
+                        text_col,
+                    );
+
+                    for idx in 0..SEGMENTS {
+                        let seg_rect = egui::Rect::from_min_size(
+                            egui::Pos2::new(start_x + idx as f32 * (seg_w + gap), bar_top),
+                            Vec2::new(seg_w, bar_h),
+                        );
+                        painter.rect_filled(
+                            seg_rect.translate(Vec2::new(1.5, 1.5)),
+                            egui::CornerRadius::same(2),
+                            Color32::from_rgba_unmultiplied(0, 0, 0, (150.0 * alpha) as u8),
+                        );
+                        let col = if idx < active_count {
+                            with_alpha(tv_green, alpha)
+                        } else {
+                            Color32::from_rgba_unmultiplied(24, 34, 28, (140.0 * alpha) as u8)
+                        };
+                        painter.rect_filled(seg_rect, egui::CornerRadius::same(2), col);
+                    }
+                } else {
+                    let box_w = 236.0_f32.min((rect.width() - 32.0).max(120.0));
+                    let box_h = 60.0_f32;
+                    let box_rect =
+                        egui::Rect::from_center_size(rect.center(), Vec2::new(box_w, box_h));
+
+                    painter.rect_filled(
+                        box_rect,
+                        egui::CornerRadius::same(12),
+                        Color32::from_rgba_unmultiplied(18, 18, 28, (222.0 * alpha) as u8),
+                    );
+                    painter.rect_stroke(
+                        box_rect,
+                        egui::CornerRadius::same(12),
+                        egui::Stroke::new(1.5, with_alpha(osd.accent, 0.85 * alpha)),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.text(
+                        box_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        &osd.text,
+                        egui::FontId::proportional(24.0),
+                        Color32::from_rgba_unmultiplied(245, 245, 252, (255.0 * alpha) as u8),
+                    );
+                }
+            }
+        }
+        if clear_osd {
+            self.osd = None;
+        }
+    }
+
+    fn handle_mpris_commands(&mut self, ui: &mut egui::Ui) {
+        for cmd in self.mpris.poll_commands() {
+            match cmd {
+                MprisCommand::Play => {
+                    let has_media = !self
+                        .mpv
+                        .get_property::<String>("path")
+                        .unwrap_or_default()
+                        .is_empty();
+                    if self.playlist.current_index.is_none() && !has_media {
+                        if self.playlist.selected_idx < self.playlist.items.len() {
+                            self.play_index(self.playlist.selected_idx);
+                        }
+                    } else {
+                        let _ = self.mpv.set_property("pause", false);
+                        self.player.is_paused = false;
+                    }
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::Pause => {
+                    let _ = self.mpv.set_property("pause", true);
+                    self.player.is_paused = true;
+                    self.save_current_timestamp();
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::PlayPause => {
+                    self.handle_control_action(ControlAction::TogglePause);
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::Stop => {
+                    self.stop_playback();
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::Next => {
+                    self.handle_control_action(ControlAction::Next);
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::Previous => {
+                    self.handle_control_action(ControlAction::Prev);
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::SeekUs(offset_us) => {
+                    let offset_s = offset_us as f64 / 1_000_000.0;
+                    let arg = format!("{:.3}", offset_s);
+                    let _ = self.mpv.command("seek", &[arg.as_str(), "relative"]);
+                    let pos_s = (self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0)
+                        + offset_s)
+                        .max(0.0);
+                    self.mpris.notify_seeked((pos_s * 1_000_000.0) as i64);
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::SetPositionUs(pos_us) => {
+                    let pos_s = (pos_us as f64 / 1_000_000.0).max(0.0);
+                    let arg = format!("{:.3}", pos_s);
+                    let _ = self.mpv.command("seek", &[arg.as_str(), "absolute"]);
+                    self.mpris.notify_seeked((pos_s * 1_000_000.0) as i64);
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::SetVolume(vol_0_1) => {
+                    let new_vol = (vol_0_1.clamp(0.0, 1.0) * 100.0).round();
+                    self.controls.volume = new_vol;
+                    if new_vol > 0.0 {
+                        self.controls.prev_volume = new_vol;
+                        let _ = self.mpv.set_property("mute", false);
+                    } else {
+                        let _ = self.mpv.set_property("mute", true);
+                    }
+                    let _ = self.mpv.set_property("volume", new_vol);
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::SetRate(rate) => {
+                    let r = (rate.clamp(0.1, 4.0) * 10.0).round() / 10.0;
+                    let _ = self.mpv.set_property("speed", r);
+                    ui.ctx().request_repaint();
+                }
+                MprisCommand::Raise => {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                }
+                MprisCommand::Quit => {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    fn sync_mpris(&mut self, ctx: &egui::Context) {
+        let path = self.mpv.get_property::<String>("path").unwrap_or_default();
+        let has_media = !path.is_empty();
+        if path != self.mpris_last_path {
+            self.mpris_last_path = path.clone();
+            if has_media {
+                self.mpris_track_seq = self.mpris_track_seq.saturating_add(1);
+            }
+        }
+
+        let status = if !has_media {
+            MprisPlaybackStatus::Stopped
+        } else if self.player.is_paused {
+            MprisPlaybackStatus::Paused
+        } else {
+            MprisPlaybackStatus::Playing
+        };
+
+        let title = if has_media {
+            self.mpv
+                .get_property::<String>("media-title")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    std::path::Path::new(&path)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let artist = if has_media {
+            self.mpv
+                .get_property::<String>("metadata/by-key/artist")
+                .or_else(|_| self.mpv.get_property::<String>("metadata/by-key/ARTIST"))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let album = if has_media {
+            self.mpv
+                .get_property::<String>("metadata/by-key/album")
+                .or_else(|_| self.mpv.get_property::<String>("metadata/by-key/ALBUM"))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let duration_us = if has_media {
+            (self.mpv.get_property::<f64>("duration").unwrap_or(0.0).max(0.0) * 1_000_000.0) as i64
+        } else {
+            0
+        };
+        let position_us = if has_media {
+            (self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0).max(0.0) * 1_000_000.0) as i64
+        } else {
+            0
+        };
+        let rate = self.mpv.get_property::<f64>("speed").unwrap_or(1.0);
+        let volume = (self.controls.volume / 100.0).clamp(0.0, 1.0);
+        let can_go_previous = self.playlist.current_index.is_some_and(|i| i > 0);
+        let can_go_next = self
+            .playlist
+            .current_index
+            .is_some_and(|i| i + 1 < self.playlist.items.len());
+
+        let bg = bg_dark();
+        let cy = accent_cyan();
+        let pu = accent_purple();
+        let rd = accent_red();
+        let or = accent_orange();
+        let gr = accent_green();
+        let palette = ArtPalette {
+            bg: [bg.r(), bg.g(), bg.b()],
+            cyan: [cy.r(), cy.g(), cy.b()],
+            purple: [pu.r(), pu.g(), pu.b()],
+            red: [rd.r(), rd.g(), rd.b()],
+            orange: [or.r(), or.g(), or.b()],
+            green: [gr.r(), gr.g(), gr.b()],
+        };
+        let pos_s = if has_media {
+            self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0).max(0.0)
+        } else {
+            0.0
+        };
+        let is_actively_playing = has_media && !self.player.is_paused;
+        let art_url = self.mpris.ensure_artwork(
+            if has_media { &path } else { "" },
+            pos_s,
+            is_actively_playing,
+            palette,
+            ctx,
+        );
+
+        self.mpris.update(MprisSnapshot {
+            status,
+            track_id: self.mpris_track_seq,
+            path,
+            title,
+            artist,
+            album,
+            duration_us,
+            position_us,
+            volume,
+            rate,
+            can_go_next,
+            can_go_previous,
+            art_url,
+        });
+    }
+
+    fn render_classic_ui(&mut self, ui: &mut egui::Ui, is_playing: bool, _active_stem: Option<&str>) {
+        self.other.sync_from_mpv(&self.mpv, &self.lang);
+        let preview_ts = if self.playlist.current_index.is_none() {
+            self.playlist
+                .items
+                .get(self.playlist.selected_idx)
+                .and_then(|p| self.config.get_timestamp(p))
+        } else {
+            None
+        };
+
+        let is_dragging_files = !self.explorer.dragged_files.is_empty();
+        let current_path = self.current_media_path();
+        let preview_path = self.bar_preview_path();
+        let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());
+        let mut bar_outcome: Option<fullscreen_control::UnifiedBarOutcome> = None;
+
+        // Unified control bar docked at the bottom in Classic windowed mode
+        egui::Panel::bottom("classic_transport_bar")
+            .exact_size(74.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(bg_panel())
+                    .stroke(egui::Stroke::new(1.0, border_inactive()))
+                    .inner_margin(Vec2::new(12.0, 6.0)),
+            )
+            .show(ui, |ui| {
+                bar_outcome = Some(FullscreenControls::draw_unified_bar(
+                    ui,
+                    &self.mpv,
+                    &mut self.controls,
+                    &mut self.other,
+                    is_playing,
+                    self.player.is_paused,
+                    preview_ts,
+                    self.classic_side == ClassicSidePanel::Playlist,
+                    is_dragging_files,
+                    false,
+                    &skip_ranges,
+                    self.skip.active,
+                    self.skip.open,
+                    &self.lang,
+                ));
+            });
+
+        if let Some(outcome) = bar_outcome {
+            if let Some(new_pos) = outcome.seeked_to {
+                self.mpris
+                    .notify_seeked((new_pos.max(0.0) * 1_000_000.0) as i64);
+            }
+            if let Some(act) = outcome.action {
+                self.handle_control_action(act);
+            }
+            if outcome.dropped_on_playlist {
+                let files = std::mem::take(&mut self.explorer.dragged_files);
+                self.add_files_to_playlist(files);
+            }
+            if outcome.toggle_playlist {
+                self.classic_side = if self.classic_side == ClassicSidePanel::Playlist {
+                    ClassicSidePanel::None
+                } else {
+                    ClassicSidePanel::Playlist
+                };
+                menu::save_playlist_open(self.classic_side != ClassicSidePanel::None);
+            }
+            if outcome.toggle_skip {
+                self.skip
+                    .toggle_open(current_path.as_deref(), &self.mpv, &mut self.player.is_paused);
+            }
+            if outcome.toggle_fullscreen {
+                self.fs_return_layout = UiLayout::Classic;
+                self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
+            }
+        }
+
+        // Main classic player area + optional right-side drawer
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(bg_dark()).inner_margin(6.0))
+            .show(ui, |ui| {
+                let total_rect = ui.available_rect_before_wrap();
+                let gap = 8.0_f32;
+                let side_w = if self.classic_side != ClassicSidePanel::None {
+                    340.0_f32.min((total_rect.width() * 0.42).max(220.0))
+                } else {
+                    0.0
+                };
+                let video_w = if side_w > 0.0 {
+                    (total_rect.width() - side_w - gap).max(260.0)
+                } else {
+                    total_rect.width()
+                };
+
+                let video_rect =
+                    egui::Rect::from_min_size(total_rect.min, Vec2::new(video_w, total_rect.height()));
+                self.last_classic_video_rect = Some(video_rect);
+
+                ui.scope_builder(egui::UiBuilder::new().max_rect(video_rect), |ui| {
+                    ui.set_clip_rect(video_rect);
+                    let drop_hover = is_dragging_files
+                        && ui.input(|i| {
+                            i.pointer
+                                .hover_pos()
+                                .is_some_and(|pos| video_rect.contains(pos))
+                        });
+                    if drop_hover && ui.input(|i| i.pointer.primary_released()) {
+                        let files = std::mem::take(&mut self.explorer.dragged_files);
+                        if let Some(first) = files.into_iter().next() {
+                            self.play_direct_file(first);
+                        }
+                    }
+
+                    egui::Frame::new()
+                        .fill(Color32::BLACK)
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .inner_margin(0.0)
+                        .outer_margin(0.0)
+                        .show(ui, |ui| {
+                            let sz = ui.available_size();
+                            ui.set_min_size(sz);
+                            ui.set_max_size(sz);
+                            if self.player.ui(ui, is_playing) && !self.skip.open {
+                                self.fs_return_layout = UiLayout::Classic;
+                                self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
+                            }
+                        });
+
+                    ui.painter().rect_stroke(
+                        video_rect,
+                        egui::CornerRadius::same(4),
+                        egui::Stroke::new(
+                            if drop_hover { 2.0 } else { 1.0 },
+                            if drop_hover { accent_green() } else { border_inactive() },
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+                });
+
+                if side_w > 0.0 {
+                    let side_rect = egui::Rect::from_min_size(
+                        egui::Pos2::new(total_rect.left() + video_w + gap, total_rect.top()),
+                        Vec2::new(side_w, total_rect.height()),
+                    );
+                    let tabs_rect = egui::Rect::from_min_size(
+                        side_rect.min,
+                        Vec2::new(side_rect.width(), playlist_overlay::SIDE_TAB_HEIGHT),
+                    );
+                    let content_rect = egui::Rect::from_min_max(
+                        egui::Pos2::new(
+                            side_rect.left(),
+                            tabs_rect.bottom() + playlist_overlay::SIDE_TAB_GAP,
+                        ),
+                        side_rect.max,
+                    );
+
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(side_rect), |ui| {
+                        ui.set_clip_rect(side_rect);
+                        let is_explorer_tab = self.classic_side == ClassicSidePanel::Explorer;
+                        let (clicked_tab, dropped_on_tab) = PlaylistOverlay::draw_side_tabs(
+                            ui,
+                            tabs_rect,
+                            is_explorer_tab,
+                            &self.lang,
+                            false,
+                            is_dragging_files,
+                        );
+                        if dropped_on_tab {
+                            let files = std::mem::take(&mut self.explorer.dragged_files);
+                            self.add_files_to_playlist(files);
+                        } else if let Some(target_explorer) = clicked_tab {
+                            self.classic_side = if target_explorer {
+                                self.active_pane = ActivePane::Explorer;
+                                ClassicSidePanel::Explorer
+                            } else {
+                                self.active_pane = ActivePane::Playlist;
+                                ClassicSidePanel::Playlist
+                            };
+                        }
+
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                            ui.set_clip_rect(content_rect);
+                            match self.classic_side {
+                                ClassicSidePanel::Playlist => {
+                                    let (clicked, action, dropped) = self.playlist.ui_with_options(
+                                        ui,
+                                        self.active_pane == ActivePane::Playlist,
+                                        &self.lang,
+                                        is_dragging_files,
+                                        &self.config,
+                                        false,
+                                    );
+                                    if clicked {
+                                        self.active_pane = ActivePane::Playlist;
+                                    }
+                                    if dropped {
+                                        let files = std::mem::take(&mut self.explorer.dragged_files);
+                                        self.add_files_to_playlist(files);
+                                    }
+                                    if let Some(act) = action {
+                                        self.handle_playlist_action(act);
+                                    }
+                                }
+                                ClassicSidePanel::Explorer => {
+                                    let (clicked, added_files, play_direct) = self.explorer.ui(
+                                        ui,
+                                        self.active_pane == ActivePane::Explorer,
+                                        &self.playlist.items,
+                                        &self.lang,
+                                        &mut self.config,
+                                    );
+                                    if clicked {
+                                        self.active_pane = ActivePane::Explorer;
+                                    }
+                                    if let Some(paths) = added_files {
+                                        self.add_files_to_playlist(paths);
+                                    }
+                                    if let Some(path) = play_direct {
+                                        self.play_direct_file(path);
+                                    }
+                                }
+                                ClassicSidePanel::None => {}
+                            }
+                        });
+                    });
+                }
+            });
+    }
 }
 
 impl Drop for SparkPlayerApp {
@@ -610,6 +1708,14 @@ impl Drop for SparkPlayerApp {
         self.save_current_timestamp();
         self.config
             .save_playlist(&self.playlist.items, self.playlist.selected_idx);
+        self.menu.layout.save();
+        let pl_open = if self.fullscreen.mode != ViewMode::Normal {
+            self.pl_overlay.visible
+        } else {
+            self.classic_side != ClassicSidePanel::None
+        };
+        menu::save_playlist_open(pl_open);
+        self.skip.save();
     }
 }
 
@@ -621,8 +1727,17 @@ impl eframe::App for SparkPlayerApp {
                 .request_repaint_after(std::time::Duration::from_millis(400));
         }
         self.sync_playback_state();
+        self.handle_mpris_commands(ui);
+        self.sync_mpris(ui.ctx());
 
-        if self.playlist.current_index.is_some() && !self.player.is_paused {
+        let is_playing = self.playlist.current_index.is_some()
+            || !self
+                .mpv
+                .get_property::<String>("path")
+                .unwrap_or_default()
+                .is_empty();
+
+        if is_playing && !self.player.is_paused {
             ui.ctx().request_repaint();
         }
 
@@ -635,81 +1750,6 @@ impl eframe::App for SparkPlayerApp {
             });
         }
         self.handle_global_keyboard(ui);
-
-        let is_playing = self.playlist.current_index.is_some()
-            || !self
-                .mpv
-                .get_property::<String>("path")
-                .unwrap_or_default()
-                .is_empty();
-
-        if self.fullscreen.mode != ViewMode::Normal {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(0.0))
-                .show(ui, |ui| {
-                    let screen_rect = ui.max_rect();
-                let video_resp = ui.allocate_rect(screen_rect, egui::Sense::click());
-                    if is_playing {
-                        self.player.paint_playback(ui.ctx(), ui.painter(), screen_rect);
-                    } else {
-                        self.player.paint_mire(ui.ctx(), ui.painter(), screen_rect);
-                    }
-
-                    let current_title: String = self
-                        .playlist
-                        .current_index
-                        .and_then(|idx| self.playlist.items.get(idx))
-                        .and_then(|p| p.file_stem())
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_default();
-
-                    let preview_ts = if self.playlist.current_index.is_none() {
-                        self.playlist
-                            .items
-                            .get(self.playlist.selected_idx)
-                            .and_then(|p| self.config.get_timestamp(p))
-                    } else {
-                        None
-                    };
-
-                    let pl_action = self.pl_overlay.ui(
-                        ui,
-                        screen_rect,
-                        self.fs_controls.controls_visible,
-                        &mut self.playlist,
-                        &self.lang,
-                        &self.config,
-                    );
-                    if let Some(act) = pl_action {
-                        self.handle_playlist_action(act);
-                    }
-
-                    let (ctrl_act, exit_fs, toggle_pl) = self.fs_controls.ui(
-                        ui,
-                        screen_rect,
-                        &self.mpv,
-                        &mut self.controls,
-                        &current_title,
-                        is_playing,
-                        self.player.is_paused,
-                        preview_ts,
-                        self.pl_overlay.visible,
-                        self.pl_overlay.last_hovered,
-                        &self.lang,
-                    );
-
-                    if let Some(act) = ctrl_act {
-                        self.handle_control_action(act);
-                    }
-                    if toggle_pl {
-                        self.pl_overlay.visible = !self.pl_overlay.visible;
-                    }
-                    if exit_fs || video_resp.double_clicked() {
-                    self.fullscreen.set_mode(ui.ctx(), ViewMode::Normal);
-                }
-                });
-            return;
-        }
 
         let active_stem = if is_playing {
             self.playlist
@@ -727,11 +1767,166 @@ impl eframe::App for SparkPlayerApp {
             None
         };
 
-        if let Some(MenuAction::Quit) =
-            self.menu
-                .ui(ui, &mut self.lang, &mut self.config, active_stem.as_deref())
-        {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        let current_path = self.current_media_path();
+        if self.fullscreen.mode != ViewMode::Normal {
+            let preview_path = self.bar_preview_path();
+            let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());
+            let mut fs_menu_action: Option<MenuAction> = None;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(0.0))
+                .show(ui, |ui| {
+                    let screen_rect = ui.max_rect();
+                    let video_resp = ui.allocate_rect(screen_rect, egui::Sense::click());
+                    if is_playing {
+                        self.player.paint_playback(ui.ctx(), ui.painter(), screen_rect);
+                    } else {
+                        self.player.paint_mire(ui.ctx(), ui.painter(), screen_rect);
+                    }
+
+                    let (menu_act, top_menu_visible) = self.menu.ui_fullscreen_hover(
+                        ui,
+                        screen_rect,
+                        &mut self.lang,
+                        &mut self.config,
+                    );
+                    fs_menu_action = menu_act;
+
+                    let preview_ts = if self.playlist.current_index.is_none() {
+                        self.playlist
+                            .items
+                            .get(self.playlist.selected_idx)
+                            .and_then(|p| self.config.get_timestamp(p))
+                    } else {
+                        None
+                    };
+
+                    let (pl_action, ex_added, ex_direct, pl_dropped) = self.pl_overlay.ui(
+                        ui,
+                        screen_rect,
+                        self.fs_controls.controls_visible,
+                        &mut self.playlist,
+                        &mut self.explorer,
+                        &self.lang,
+                        &mut self.config,
+                    );
+                    if pl_dropped {
+                        let files = std::mem::take(&mut self.explorer.dragged_files);
+                        self.add_files_to_playlist(files);
+                    }
+                    if let Some(paths) = ex_added {
+                        self.add_files_to_playlist(paths);
+                    }
+                    if let Some(path) = ex_direct {
+                        self.play_direct_file(path);
+                    }
+                    if let Some(act) = pl_action {
+                        self.handle_playlist_action(act);
+                    }
+
+                    let is_dragging_files = !self.explorer.dragged_files.is_empty();
+                    let outcome = self.fs_controls.ui(
+                        ui,
+                        screen_rect,
+                        &self.mpv,
+                        &mut self.controls,
+                        &mut self.other,
+                        is_playing,
+                        self.player.is_paused,
+                        preview_ts,
+                        self.pl_overlay.visible && !self.pl_overlay.show_explorer,
+                        self.pl_overlay.last_hovered || top_menu_visible,
+                        is_dragging_files,
+                        &skip_ranges,
+                        self.skip.active,
+                        self.skip.open,
+                        &self.lang,
+                    );
+
+                    if let Some(new_pos) = outcome.seeked_to {
+                        self.mpris
+                            .notify_seeked((new_pos.max(0.0) * 1_000_000.0) as i64);
+                    }
+                    if outcome.dropped_on_playlist {
+                        let files = std::mem::take(&mut self.explorer.dragged_files);
+                        self.add_files_to_playlist(files);
+                    }
+                    if let Some(act) = outcome.action {
+                        self.handle_control_action(act);
+                    }
+                    if outcome.toggle_playlist {
+                        if !self.pl_overlay.visible {
+                            self.pl_overlay.visible = true;
+                            self.pl_overlay.show_explorer = false;
+                        } else if self.pl_overlay.show_explorer {
+                            self.pl_overlay.show_explorer = false;
+                        } else {
+                            self.pl_overlay.visible = false;
+                        }
+                        menu::save_playlist_open(self.pl_overlay.visible);
+                    }
+                    if outcome.toggle_skip {
+                        self.skip.toggle_open(
+                            current_path.as_deref(),
+                            &self.mpv,
+                            &mut self.player.is_paused,
+                        );
+                    }
+                    if outcome.toggle_fullscreen
+                        || (video_resp.double_clicked()
+                            && !menu::is_menu_blocking_clicks()
+                            && !self.skip.open)
+                    {
+                        self.menu.layout = self.fs_return_layout;
+                        self.fullscreen.set_mode(ui.ctx(), ViewMode::Normal);
+                    }
+                    if let Some(seek_pos) = self.skip.ui(
+                        ui,
+                        screen_rect,
+                        &self.mpv,
+                        &mut self.player.is_paused,
+                        current_path.as_deref(),
+                        102.0,
+                        &self.lang,
+                    ) {
+                        self.mpris
+                            .notify_seeked((seek_pos.max(0.0) * 1_000_000.0) as i64);
+                    }
+                    self.paint_video_osd(ui.ctx(), screen_rect);
+                });
+            if let Some(menu_action) = fs_menu_action {
+                self.handle_menu_action(ui.ctx(), menu_action);
+            }
+            return;
+        }
+
+        if let Some(menu_action) = self.menu.ui(
+            ui,
+            &mut self.lang,
+            &mut self.config,
+            active_stem.as_deref(),
+            self.fs_overlay.active,
+        ) {
+            self.handle_menu_action(ui.ctx(), menu_action);
+        }
+
+        if self.menu.layout == UiLayout::Classic {
+            self.render_classic_ui(ui, is_playing, active_stem.as_deref());
+            let dock_rect = self
+                .last_classic_video_rect
+                .unwrap_or_else(|| ui.max_rect());
+            if let Some(seek_pos) = self.skip.ui(
+                ui,
+                dock_rect,
+                &self.mpv,
+                &mut self.player.is_paused,
+                current_path.as_deref(),
+                10.0,
+                &self.lang,
+            ) {
+                self.mpris
+                    .notify_seeked((seek_pos.max(0.0) * 1_000_000.0) as i64);
+            }
+            return;
         }
 
         let central_bg = if self.fs_overlay.active {
@@ -753,148 +1948,341 @@ impl eframe::App for SparkPlayerApp {
                     );
                 }
 
-                let avail = ui.available_size();
-            let left_w = ((avail.x - 10.0) * 0.5).floor();
-            let right_w = (avail.x - left_w - 10.0).max(200.0);
-            let top_h = ((avail.y - 10.0) * 0.5).floor();
-            let bot_h = (avail.y - top_h - 10.0).max(100.0);
+                let panel_rect = ui.available_rect_before_wrap();
+                let gap = 10.0_f32;
+                let left_w = ((panel_rect.width() - gap) * 0.5).floor();
+                let right_w = (panel_rect.width() - left_w - gap).max(200.0);
+                let top_h = ((panel_rect.height() - gap) * 0.5).floor();
+                let bot_h = (panel_rect.height() - top_h - gap).max(100.0);
+
+                let playlist_rect =
+                    egui::Rect::from_min_size(panel_rect.min, Vec2::new(left_w, top_h));
+                let explorer_rect = egui::Rect::from_min_size(
+                    egui::Pos2::new(panel_rect.left(), panel_rect.top() + top_h + gap),
+                    Vec2::new(left_w, bot_h),
+                );
+                let player_rect = egui::Rect::from_min_size(
+                    egui::Pos2::new(panel_rect.left() + left_w + gap, panel_rect.top()),
+                    Vec2::new(right_w, top_h),
+                );
+                let other_rect = egui::Rect::from_min_size(
+                    egui::Pos2::new(
+                        panel_rect.left() + left_w + gap,
+                        panel_rect.top() + top_h + gap,
+                    ),
+                    Vec2::new(right_w, bot_h),
+                );
 
                 let is_dragging_files = !self.explorer.dragged_files.is_empty();
 
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(playlist_rect), |ui| {
+                    ui.set_clip_rect(playlist_rect);
+                    let (clicked, action, dropped) = self.playlist.ui(
+                        ui,
+                        self.active_pane == ActivePane::Playlist,
+                        &self.lang,
+                        is_dragging_files,
+                        &self.config,
+                    );
+                    if clicked {
+                        self.active_pane = ActivePane::Playlist;
+                    }
+                    if dropped {
+                        let files = std::mem::take(&mut self.explorer.dragged_files);
+                        self.add_files_to_playlist(files);
+                    }
+                    if let Some(act) = action {
+                        self.handle_playlist_action(act);
+                    }
+                });
 
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(explorer_rect), |ui| {
+                    ui.set_clip_rect(explorer_rect);
+                    let (clicked, added_files, play_direct) = self.explorer.ui(
+                        ui,
+                        self.active_pane == ActivePane::Explorer,
+                        &self.playlist.items,
+                        &self.lang,
+                        &mut self.config,
+                    );
+                    if clicked {
+                        self.active_pane = ActivePane::Explorer;
+                    }
+                    if let Some(paths) = added_files {
+                        self.add_files_to_playlist(paths);
+                    }
+                    if let Some(path) = play_direct {
+                        self.play_direct_file(path);
+                    }
+                });
 
-                        ui.allocate_ui(Vec2::new(left_w, top_h), |ui| {
-                            let (clicked, action, dropped) = self.playlist.ui(
-                                ui,
-                                self.active_pane == ActivePane::Playlist,
-                                &self.lang,
-                                is_dragging_files,
-                                &self.config,
-                            );
-                            if clicked {
-                                self.active_pane = ActivePane::Playlist;
-                            }
-                            if dropped {
-                                let files = std::mem::take(&mut self.explorer.dragged_files);
-                                self.add_files_to_playlist(files);
-                            }
-                            if let Some(act) = action {
-                                self.handle_playlist_action(act);
-                            }
+                ui.scope_builder(egui::UiBuilder::new().max_rect(player_rect), |ui| {
+                    ui.set_clip_rect(player_rect);
+                    let player_drop_hover = is_dragging_files
+                        && ui.input(|i| {
+                            i.pointer
+                                .hover_pos()
+                                .is_some_and(|pos| player_rect.contains(pos))
                         });
+                    if player_drop_hover && ui.input(|i| i.pointer.primary_released()) {
+                        let files = std::mem::take(&mut self.explorer.dragged_files);
+                        if let Some(first) = files.into_iter().next() {
+                            self.play_direct_file(first);
+                        }
+                    }
 
-                        ui.allocate_ui(Vec2::new(left_w, bot_h), |ui| {
-                            let (clicked, added_files, play_direct) = self.explorer.ui(
-                                ui,
-                                self.active_pane == ActivePane::Explorer,
-                                &self.playlist.items,
-                                &self.lang,
-                                &mut self.config,
-                            );
-                            if clicked {
-                                self.active_pane = ActivePane::Explorer;
-                            }
-                            if let Some(paths) = added_files {
-                                self.add_files_to_playlist(paths);
-                            }
-                            if let Some(path) = play_direct {
-                                self.play_direct_file(path);
-                            }
-                        });
-                    });
-
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
-
-                        ui.allocate_ui(Vec2::new(right_w, top_h), |ui| {
-                            let player_rect = ui.max_rect();
-                            let player_drop_hover = is_dragging_files
-                                && ui.input(|i| {
-                                    i.pointer
-                                        .hover_pos()
-                                        .is_some_and(|pos| player_rect.contains(pos))
-                                });
-                            if player_drop_hover && ui.input(|i| i.pointer.primary_released()) {
-                                let files = std::mem::take(&mut self.explorer.dragged_files);
-                                if let Some(first) = files.into_iter().next() {
-                                    self.play_direct_file(first);
-                                }
-                            }
-
-                            let is_player_sel = self.active_pane == ActivePane::Player || player_drop_hover;
-                    let p_border_col = if is_player_sel { accent_green() } else { border_inactive() };
+                    let is_player_sel =
+                        self.active_pane == ActivePane::Player || player_drop_hover;
+                    let p_border_col = if is_player_sel {
+                        accent_green()
+                    } else {
+                        border_inactive()
+                    };
                     let p_border_w = if is_player_sel { 1.5 } else { 1.0 };
                     let p_fill = ui.style().visuals.window_fill;
                     let frame_resp = egui::Frame::new()
                         .fill(p_fill)
-                        .stroke(egui::Stroke::new(p_border_w, p_border_col))
                         .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(Vec2::new(10.0, 8.0))
+                        .outer_margin(0.0)
                         .show(ui, |ui| {
-                                    let preview_ts = if self.playlist.current_index.is_none() {
-                                        self.playlist
-                                            .items
-                                            .get(self.playlist.selected_idx)
-                                            .and_then(|p| self.config.get_timestamp(p))
-                                    } else {
-                                        None
-                                    };
+                            let inner_sz = ui.available_size();
+                            ui.set_min_size(inner_sz);
+                            ui.set_max_size(inner_sz);
+                            let preview_ts = if self.playlist.current_index.is_none() {
+                                self.playlist
+                                    .items
+                                    .get(self.playlist.selected_idx)
+                                    .and_then(|p| self.config.get_timestamp(p))
+                            } else {
+                                None
+                            };
 
-                                    let video_h = (ui.available_height() - 78.0).max(40.0);
-                                    ui.allocate_ui(
-                                        Vec2::new(ui.available_width(), video_h),
-                                        |ui| {
-                                            if !self.fs_overlay.active && self.player.ui(ui, is_playing) {
+                            let video_h = (ui.available_height() - 78.0).max(40.0);
+                            ui.allocate_ui(Vec2::new(ui.available_width(), video_h), |ui| {
+                                if !self.fs_overlay.active && self.player.ui(ui, is_playing) {
+                                    self.fs_return_layout = UiLayout::SparkGrid;
                                     self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
                                 }
-                                        },
-                                    );
+                            });
 
-                                    ui.add_space(4.0);
+                            ui.add_space(4.0);
 
-                                    if let Some(act) = self.controls.ui(
-                                        ui,
-                                        &self.mpv,
-                                        is_playing,
-                                        self.player.is_paused,
-                                        preview_ts,
-                                    ) {
-                                        self.handle_control_action(act);
-                                    }
-                                });
+                            let preview_path = self.bar_preview_path();
+                            let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());
+                            if let Some(act) = self.controls.ui(
+                                ui,
+                                &self.mpv,
+                                is_playing,
+                                self.player.is_paused,
+                                preview_ts,
+                                &skip_ranges,
+                                self.skip.active,
+                            ) {
+                                self.handle_control_action(act);
+                            }
+                        });
                     let p_rect = frame_resp.response.rect;
+                    ui.painter().rect_stroke(
+                        p_rect,
+                        egui::CornerRadius::same(8),
+                        egui::Stroke::new(p_border_w, p_border_col),
+                        egui::StrokeKind::Inside,
+                    );
                     let clicked = ui.input(|i| {
                         (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
-                            && i.pointer.interact_pos().map_or(false, |pos| p_rect.contains(pos))
+                            && i.pointer
+                                .interact_pos()
+                                .map_or(false, |pos| p_rect.contains(pos))
                     });
                     if clicked {
                         self.active_pane = ActivePane::Player;
                     }
-                        });
+                });
 
-                        ui.allocate_ui(Vec2::new(right_w, ui.available_height().max(40.0)), |ui| {
-                        ui.set_max_size(ui.available_size());
-                            let clicked = self.other.ui(
-                                ui,
-                                &self.mpv,
-                                self.active_pane == ActivePane::Other,
-                                &self.lang,
-                            );
-                            if clicked {
-                                self.active_pane = ActivePane::Other;
-                            }
-                        });
-                    });
+                ui.scope_builder(egui::UiBuilder::new().max_rect(other_rect), |ui| {
+                    ui.set_clip_rect(other_rect);
+                    let clicked = self.other.ui(
+                        ui,
+                        &self.mpv,
+                        self.active_pane == ActivePane::Other,
+                        &self.lang,
+                    );
+                    if clicked {
+                        self.active_pane = ActivePane::Other;
+                    }
                 });
             });
     }
 }
 
+pub struct CliArgs {
+    pub files: Vec<PathBuf>,
+    pub initial_dir: Option<PathBuf>,
+    pub from_dir: bool,
+    pub append: bool,
+    pub show_help: bool,
+}
+
+impl CliArgs {
+    pub fn single_file_direct(&self) -> bool {
+        !self.append && !self.from_dir && self.files.len() == 1
+    }
+}
+
+fn decode_file_uri(raw: &str) -> String {
+    let Some(rest) = raw.strip_prefix("file://") else {
+        return raw.to_string();
+    };
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(b) = u8::from_str_radix(hex_str, 16)
+        {
+            out.push(b);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn collect_media_in_dir(dir: &std::path::Path, recursive: bool, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort_by(|a, b| {
+        let an = a
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let bn = b
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        an.cmp(&bn)
+    });
+    for p in paths {
+        let real = detect::resolve_real_path(&p);
+        if real.is_dir() {
+            if recursive {
+                collect_media_in_dir(&real, true, out);
+            }
+        } else if real.is_file() && detect::detect_media_format(&real).is_some() && !out.contains(&real) {
+            out.push(real);
+        }
+    }
+}
+
+fn parse_cli_args() -> CliArgs {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut explicit_dirs: Vec<PathBuf> = Vec::new();
+    let mut raw_paths: Vec<String> = Vec::new();
+    let mut recursive = false;
+    let mut append = false;
+    let mut show_help = false;
+    let mut after_double_dash = false;
+    let mut args = std::env::args().skip(1);
+
+    while let Some(arg) = args.next() {
+        if !after_double_dash {
+            match arg.as_str() {
+                "--" => {
+                    after_double_dash = true;
+                    continue;
+                }
+                "-h" | "--help" => {
+                    show_help = true;
+                    continue;
+                }
+                "-r" | "--recursive" => {
+                    recursive = true;
+                    continue;
+                }
+                "-a" | "--append" => {
+                    append = true;
+                    continue;
+                }
+                "-d" | "--dir" | "--playlist" => {
+                    if let Some(dir_arg) = args.next() {
+                        let decoded = decode_file_uri(&dir_arg);
+                        let p = PathBuf::from(&decoded);
+                        let abs = std::fs::canonicalize(&p).unwrap_or(p);
+                        explicit_dirs.push(abs);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        raw_paths.push(arg);
+    }
+
+    let mut initial_dir: Option<PathBuf> = None;
+    let mut from_dir = false;
+
+    for d in explicit_dirs {
+        if d.is_dir() {
+            from_dir = true;
+            if initial_dir.is_none() {
+                initial_dir = Some(d.clone());
+            }
+            collect_media_in_dir(&d, recursive, &mut files);
+        }
+    }
+
+    for raw in raw_paths {
+        let decoded = decode_file_uri(&raw);
+        let p = PathBuf::from(&decoded);
+        let abs = std::fs::canonicalize(&p).unwrap_or(p);
+        if abs.is_dir() {
+            from_dir = true;
+            if initial_dir.is_none() {
+                initial_dir = Some(abs.clone());
+            }
+            collect_media_in_dir(&abs, recursive, &mut files);
+        } else if abs.is_file() {
+            if initial_dir.is_none() {
+                initial_dir = abs.parent().map(PathBuf::from);
+            }
+            if !files.contains(&abs) {
+                files.push(abs);
+            }
+        }
+    }
+
+    CliArgs {
+        files,
+        initial_dir,
+        from_dir,
+        append,
+        show_help,
+    }
+}
+
 fn main() -> eframe::Result {
+    let cli = parse_cli_args();
+    if cli.show_help {
+        println!(
+            "Usage: sparkmpv [OPTIONS] [FILE | DIR ...]\n\
+             \n\
+             Options:\n\
+             \t-d, --dir, --playlist <DIR>   Load all media files in DIR as playlist\n\
+             \t-r, --recursive               Include subdirectories when loading a DIR\n\
+             \t-a, --append                  Append to existing playlist instead of replacing\n\
+             \t-h, --help                    Show this help message"
+        );
+        return Ok(());
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 760.0])
@@ -908,6 +2296,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "SPARK-MPV",
         options,
-        Box::new(|cc| Ok(Box::new(SparkPlayerApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(SparkPlayerApp::new(cc, cli)))),
     )
 }

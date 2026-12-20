@@ -16,6 +16,33 @@ struct AudioCapture {
     pitch_hz: f32,
 }
 
+static SHARED_AUDIO: std::sync::OnceLock<(Arc<Mutex<AudioCapture>>, Arc<AtomicBool>)> =
+    std::sync::OnceLock::new();
+
+fn shared_audio() -> &'static (Arc<Mutex<AudioCapture>>, Arc<AtomicBool>) {
+    SHARED_AUDIO.get_or_init(|| {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let audio = spawn_audio_thread(Arc::clone(&stop_flag));
+        (audio, stop_flag)
+    })
+}
+
+pub fn latest_audio_snapshot() -> Option<([f32; 256], f32, f32)> {
+    let (audio, _) = shared_audio();
+    let mut samples = [0.0_f32; 256];
+    let g = audio.lock().ok()?;
+    let n = g.samples.len().min(256);
+    samples[..n].copy_from_slice(&g.samples[..n]);
+    let bass = (g.bands[0] + g.bands[1] + g.bands[2] + g.bands[3]) * 0.25;
+    Some((samples, g.pitch_hz, bass))
+}
+
+pub fn stop_shared_audio() {
+    if let Some((_, stop_flag)) = SHARED_AUDIO.get() {
+        stop_flag.store(true, Ordering::Relaxed);
+    }
+}
+
 fn spawn_audio_thread(stop: Arc<AtomicBool>) -> Arc<Mutex<AudioCapture>> {
     let state = Arc::new(Mutex::new(AudioCapture {
         samples: vec![0.0; 256],
@@ -143,8 +170,9 @@ impl Drop for VuMeter {
 
 impl VuMeter {
     pub fn new() -> Self {
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        let audio = spawn_audio_thread(Arc::clone(&stop_flag));
+        let (audio, stop_flag) = shared_audio();
+        let audio = Arc::clone(audio);
+        let stop_flag = Arc::clone(stop_flag);
         Self {
             mode: VuMeterMode::Spectrum,
             bars: [0.0; NUM_BARS],
