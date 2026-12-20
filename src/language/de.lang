@@ -1,0 +1,115 @@
+# Deutsche Sprachdatei für SparkMPV
+# Format: Originalschlüssel (x) = Übersetzter Text (y)
+# Wenn (y) nach '=' fehlt, wird das Originalkürzel (x) beibehalten.
+
+# Menüs und Kopfzeile
+File (f) = Datei (f)
+Quit (q) = Beenden (q)
+UI Config (u) = Oberfläche (u)
+Language (l) = Sprache (l)
+Theme (t) = Design (t)
+Layout (y) = Layout (y)
+Font Size (s) = Schriftgröße (s)
+Video (v) = Video (v)
+Audio (a) = Audio (a)
+Help (h) = Hilfe (h)
+About = Über
+Close = Schließen
+Library = Bibliothek
+
+# Über-Dialog
+December 2026 = Dezember 2026
+Simple media player for Linux = Einfacher Medienplayer für Linux
+Inspired by SparkPlayer = Inspiriert von SparkPlayer
+Core libraries: = Kernbibliotheken:
+
+# Bibliotheksfenster
+No folders in library = Keine Ordner in der Bibliothek
+
+# Suchleiste
+Search = Suchen
+Recursive file search (S) = Rekursive Dateisuche (S)
++expression -expression = +einschließen -ausschließen
+Counting files... = Dateien werden gezählt...
+Remaining = Verbleibend
+
+# Bereiche und Explorer-Steuerung
+Playlist (p) = Wiedergabeliste (p)
+Directory (d) = Ordner (d)
+Video Player (v) = Videoplayer (v)
+Media & Subtitles (s) = Medien & Untertitel (s)
+Clear (c) = Leeren (c)
+Add Folder (a) = Ordner hinzufügen (a)
+Similar = Ähnliche
+Parent Directory = Übergeordneter Ordner
+Empty Folder = Leerer Ordner
+Files = Dateien
+Drop here = Hier ablegen
+Exit Fullscreen (f) = Vollbild verlassen (f)
+Hide/Show video files = Videos aus-/einblenden
+Hide/Show audio files = Audiodateien aus-/einblenden
+Rename = Umbenennen
+Delete = Löschen
+Delete {} item(s)? = {} Element(e) löschen?
+Yes = Ja
+No = Nein
+
+# Wiedergabestatus und Metadaten
+No video playing = Keine Wiedergabe
+Playing = Wiedergabe
+Paused = Pausiert
+Stopped = Gestoppt
+Subtitles = Untertitel
+Video = Video
+Audio = Audio
+Chapters = Kapitel
+Chapter = Kapitel
+Track = Spur
+Disabled = Deaktiviert
+None = Keine
+Unknown = Unbekannt
+Format = Format
+
+# OSD erweitertes Fenster / Vollbild
+Forward = Vorwärts
+Back = Zurück
+Speed = Tempo
+MUTED = STUMM
+MUTE = STUMM
+
+# Hilfefenster (F1)
+Help (F1) = Hilfe (F1)
+Keyboard Shortcuts & Guide = Tastenkürzel und Anleitung
+Playback & Fullscreen = Wiedergabe & Vollbild
+Play / Pause = Wiedergabe / Pause
+Expanded Window / Fullscreen = Großes Fenster / Vollbild
+Fullscreen with overlay controls = Vollbild mit eingeblendeter Steuerung
+Seek -/+ (5 to 30 s, accelerates) = Springen -/+ (5 bis 30 s, beschleunigt)
+Volume ±5% (TV-style bar) = Lautstärke ±5% (TV-Balken)
+Playback speed ±0.1x = Wiedergabetempo ±0,1x
+Reset speed to 1.0x = Tempo auf 1,0x zurücksetzen
+Mute / Unmute (MUTE badge) = Stummschalten (STUMM-Anzeige)
+Toggle Fullscreen = Vollbild umschalten
+Navigation & Files = Navigation & Dateien
+Switch active pane = Aktiven Bereich wechseln
+Open folder or play file = Ordner öffnen oder Datei abspielen
+Add to playlist and play = Zur Liste hinzufügen und abspielen
+Parent / Enter folder (Explorer) = Übergeordneter / Öffnen (Explorer)
+Recursive search (+inc -exc, *, ?) = Rekursive Suche (+ein -aus, *, ?)
+Delete selected item(s) = Ausgewählte Elemente löschen
+Undo last playlist removal = Letztes Entfernen rückgängig machen
+Context menu (Rename / Delete) = Kontextmenü (Umbenennen / Löschen)
+Open / close this help window = Dieses Hilfefenster öffnen / schließen
+Quit application = Anwendung beenden
+Key Features = Hauptfunktionen
+Virtual Library with Audio/Video filters = Virtuelle Bibliothek mit Audio/Video-Filtern
+MOD/XM/S3M/IT visualizer & spinning CD = MOD/XM/S3M/IT-Visualisierung & rotierende CD
+MPRIS2 integration for Noctalia & playerctl = MPRIS2-Integration für Noctalia & playerctl
+Real-time Spectrum, Waveform & Tuner = Echtzeit-Spektrum, Wellenform & Stimmgerät
+
+# Layouts
+Layout = Layout
+Spark (2×2 Grid) = Spark (2×2-Raster)
+Media Player Classic = Media Player Classic
+Playlist = Wiedergabeliste
+Explorer = Explorer

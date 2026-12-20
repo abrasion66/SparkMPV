@@ -1,0 +1,115 @@
+# Archivo de idioma español para SparkMPV
+# Formato: Clave original (x) = Texto traducido (y)
+# Si (y) se omite después de '=', se conserva el atajo original (x).
+
+# Menús y encabezado
+File (f) = Archivo (f)
+Quit (q) = Salir (q)
+UI Config (u) = Interfaz (u)
+Language (l) = Idioma (l)
+Theme (t) = Tema (t)
+Layout (y) = Diseño (y)
+Font Size (s) = Tamaño de fuente (s)
+Video (v) = Vídeo (v)
+Audio (a) = Audio (a)
+Help (h) = Ayuda (h)
+About = Acerca de
+Close = Cerrar
+Library = Biblioteca
+
+# Ventana Acerca de
+December 2026 = Diciembre 2026
+Simple media player for Linux = Reproductor multimedia sencillo para Linux
+Inspired by SparkPlayer = Inspirado en SparkPlayer
+Core libraries: = Bibliotecas principales:
+
+# Ventana Biblioteca
+No folders in library = No hay carpetas en la biblioteca
+
+# Barra de búsqueda
+Search = Buscar
+Recursive file search (S) = Búsqueda recursiva de archivos (S)
++expression -expression = +incluir -excluir
+Counting files... = Contando archivos...
+Remaining = Restante
+
+# Paneles y controles del explorador
+Playlist (p) = Lista de reproducción (p)
+Directory (d) = Carpeta (d)
+Video Player (v) = Reproductor de vídeo (v)
+Media & Subtitles (s) = Medios y subtítulos (s)
+Clear (c) = Vaciar (c)
+Add Folder (a) = Añadir carpeta (a)
+Similar = Similares
+Parent Directory = Carpeta superior
+Empty Folder = Carpeta vacía
+Files = Archivos
+Drop here = Soltar aquí
+Exit Fullscreen (f) = Salir de pantalla completa (f)
+Hide/Show video files = Ocultar/Mostrar vídeos
+Hide/Show audio files = Ocultar/Mostrar audio
+Rename = Renombrar
+Delete = Eliminar
+Delete {} item(s)? = ¿Eliminar {} elemento(s)?
+Yes = Sí
+No = No
+
+# Estado de reproducción y metadatos
+No video playing = Sin reproducción
+Playing = Reproduciendo
+Paused = En pausa
+Stopped = Detenido
+Subtitles = Subtítulos
+Video = Vídeo
+Audio = Audio
+Chapters = Capítulos
+Chapter = Capítulo
+Track = Pista
+Disabled = Desactivado
+None = Ninguno
+Unknown = Desconocido
+Format = Formato
+
+# OSD ventana ampliada / pantalla completa
+Forward = Adelantar
+Back = Retroceder
+Speed = Velocidad
+MUTED = SILENCIADO
+MUTE = SILENCIO
+
+# Ventana de ayuda (F1)
+Help (F1) = Ayuda (F1)
+Keyboard Shortcuts & Guide = Atajos de teclado y guía
+Playback & Fullscreen = Reproducción y pantalla completa
+Play / Pause = Reproducir / Pausar
+Expanded Window / Fullscreen = Ventana ampliada / Pantalla completa
+Fullscreen with overlay controls = Pantalla completa con controles superpuestos
+Seek -/+ (5 to 30 s, accelerates) = Avanzar / retroceder (5 a 30 s, acelerado)
+Volume ±5% (TV-style bar) = Volumen ±5% (barra estilo TV)
+Playback speed ±0.1x = Velocidad de reproducción ±0,1x
+Reset speed to 1.0x = Restablecer velocidad a 1,0x
+Mute / Unmute (MUTE badge) = Silenciar / Activar sonido (etiqueta SILENCIO)
+Toggle Fullscreen = Alternar pantalla completa
+Navigation & Files = Navegación y archivos
+Switch active pane = Cambiar panel activo
+Open folder or play file = Abrir carpeta o reproducir archivo
+Add to playlist and play = Añadir a la lista y reproducir
+Parent / Enter folder (Explorer) = Carpeta superior / Entrar (Explorador)
+Recursive search (+inc -exc, *, ?) = Búsqueda recursiva (+inc -exc, *, ?)
+Delete selected item(s) = Eliminar elementos seleccionados
+Undo last playlist removal = Deshacer última eliminación
+Context menu (Rename / Delete) = Menú contextual (Renombrar / Eliminar)
+Open / close this help window = Abrir / cerrar esta ventana de ayuda
+Quit application = Salir de la aplicación
+Key Features = Funciones principales
+Virtual Library with Audio/Video filters = Biblioteca virtual con filtros Audio/Vídeo
+MOD/XM/S3M/IT visualizer & spinning CD = Visualizador MOD/XM/S3M/IT y CD giratorio
+MPRIS2 integration for Noctalia & playerctl = Integración MPRIS2 para Noctalia y playerctl
+Real-time Spectrum, Waveform & Tuner = Espectro, forma de onda y afinador en tiempo real
+
+# Diseños
+Layout = Diseño
+Spark (2×2 Grid) = Spark (cuadrícula 2×2)
+Media Player Classic = Media Player Classic
+Playlist = Lista
+Explorer = Explorador
