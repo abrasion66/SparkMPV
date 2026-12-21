@@ -20,23 +20,29 @@
 
 <table>
   <tr>
-    <td align="center" width="33%">
+    <td align="center" valign="middle" width="40">
+      <a href="#-screenshots" title="Previous"><h2>◀</h2></a>
+    </td>
+    <td align="center" width="28%">
       <a href="assets/screenshots/Tiles_View.png">
-        <img src="assets/screenshots/Tiles_View.png" alt="2x2 Tiles View" width="240"><br/>
+        <img src="assets/screenshots/Tiles_View.png" alt="2x2 Tiles View" width="210"><br/>
         <sub><b>2×2 Tiles View</b></sub>
       </a>
     </td>
-    <td align="center" width="33%">
+    <td align="center" width="28%">
       <a href="assets/screenshots/Classic_MPC_view.png">
-        <img src="assets/screenshots/Classic_MPC_view.png" alt="Classic MPC View" width="240"><br/>
+        <img src="assets/screenshots/Classic_MPC_view.png" alt="Classic MPC View" width="210"><br/>
         <sub><b>Classic MPC View</b></sub>
       </a>
     </td>
-    <td align="center" width="33%">
+    <td align="center" width="28%">
       <a href="assets/screenshots/Tracker_render.png">
-        <img src="assets/screenshots/Tracker_render.png" alt="Tracker Visualizer" width="240"><br/>
+        <img src="assets/screenshots/Tracker_render.png" alt="Tracker Visualizer" width="210"><br/>
         <sub><b>Tracker & Star Tunnel</b></sub>
       </a>
+    </td>
+    <td align="center" valign="middle" width="40">
+      <a href="assets/screenshots/" title="Browse all screenshots"><h2>▶</h2></a>
     </td>
   </tr>
 </table>
@@ -61,7 +67,7 @@
   1. **File Explorer & Virtual Library (`explorer.rs`, `library.rs` & `search.rs`)**: Quick access to mounted Linux volumes (`/proc/mounts`) and a unified **Library** virtual mount (`library.sav`) with **Audio / Video** toggle filters, keyboard navigation with position memory, inline renaming, safe deletion, and drag-and-drop.
   2. **Async Recursive Search (`search.rs`)**: Non-blocking search across directories or the entire Library supporting `+include`, `-exclude`, and wildcards (`*`, `?`), with a live countdown indicator for large drives.
   3. **Smart Playlist (`playlist.rs`)**: Direct or folder-based queuing, drag-and-drop onto the Playlist tab or button, sorting, **`+ Similar`** auto-detection for episodes from the same series/franchise, **Shuffle / Sequential** toggle (blinking orange next-track number in Shuffle), saved drawer state and focus across sessions, and session-wide **`Ctrl+Z`** undo for removals.
-  4. **Video Player (`player.rs` & `fullscreen*.rs`)**: Double-click fullscreen toggle, live GPU `hwdec` selector, **MOD/XM/S3M/IT** tracker visualizer with BPM-synced 3D dot tunnel, theme-matched bouncing ball and phosphor-trailed cube with unified directional lighting, rotating CD disc with embedded album art (`ffmpeg`) + oscilloscope waveform + note/Hz tuner, and rotating title banner.
+  4. **Video Player (`player.rs` & `fullscreen*.rs`)**: Double-click fullscreen toggle, live GPU `hwdec` selector, **MOD/XM/S3M/IT** tracker visualizer with BPM-swaying 3D rotating 5-pointed star tunnel with phosphor trails, theme-matched bouncing ball and phosphor-trailed cube with unified directional lighting, rotating CD disc with embedded album art (`ffmpeg`) + oscilloscope waveform + note/Hz tuner, and rotating title banner.
   5. **Tracks, Subtitles & Real-Time VU Meter (`other.rs` & `vu_meter.rs`)**: Audio track, subtitle, and chapter selection paired with a real-time audio analyzer (**Spectrum**, **Waveform**, and **Tuner** via PipeWire/PulseAudio PCM capture).
 - **Resume & Timestamp Handling (`config.rs`)**: Automatically saves playback position during watching and clears it when pressing **Stop** (rewinding the video to `00:00`), reaching **EOF**, or skipping to the end.
 - **Dynamic Top Bar & Help Modal (`menu.rs`)**: Scrolling/rotating current media title, **Theme** selector (**7 built-in themes**: Catppuccin Mocha, Dracula, Gruvbox Dark, Nord, One Dark, Solarized Dark, Tokyo Night), **Language** switcher, and an **`F1`** Help modal with **Shortcuts** and **Guide** tabs.
