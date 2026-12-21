@@ -12,44 +12,31 @@
 
 <div align="center">
 
-<!-- Grande image principale encadrée par les deux flèches -->
 <table>
   <tr>
-    <td align="center" valign="middle" width="40">
-      <a href="#-screenshots" title="Previous"><h2>◀</h2></a>
-    </td>
-    <td align="center">
+    <td align="center" width="50%">
       <a href="assets/screenshots/Tiles_View.png">
-        <img src="assets/screenshots/Tiles_View.png" alt="SparkMPV - 2x2 Tiles View" width="100%">
-      </a>
-    </td>
-    <td align="center" valign="middle" width="40">
-      <a href="assets/screenshots/" title="Browse all screenshots"><h2>▶</h2></a>
-    </td>
-  </tr>
-</table>
-
-<br/>
-
-<!-- Petites vignettes libres en dessous -->
-<table>
-  <tr>
-    <td align="center" width="33%">
-      <a href="assets/screenshots/Tiles_View.png">
-        <img src="assets/screenshots/Tiles_View.png" alt="2x2 Tiles View" width="220"><br/>
+        <img src="assets/screenshots/Tiles_View.png" alt="2x2 Tiles View" width="100%"><br/>
         <sub><b>2×2 Tiles View</b></sub>
       </a>
     </td>
-    <td align="center" width="33%">
+    <td align="center" width="50%">
       <a href="assets/screenshots/Classic_MPC_view.png">
-        <img src="assets/screenshots/Classic_MPC_view.png" alt="Classic MPC View" width="220"><br/>
+        <img src="assets/screenshots/Classic_MPC_view.png" alt="Classic MPC View" width="100%"><br/>
         <sub><b>Classic MPC View</b></sub>
       </a>
     </td>
-    <td align="center" width="33%">
+  </tr>
+  <tr>
+    <td align="center" width="50%">
       <a href="assets/screenshots/Tracker_render.png">
-        <img src="assets/screenshots/Tracker_render.png" alt="Tracker Visualizer" width="220"><br/>
+        <img src="assets/screenshots/Tracker_render.png" alt="Tracker Visualizer" width="100%"><br/>
         <sub><b>Tracker & Star Tunnel</b></sub>
+      </a>
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/screenshots/">
+        <sub><b>+ More screenshots in <code>assets/screenshots/</code></b></sub>
       </a>
     </td>
   </tr>
