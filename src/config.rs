@@ -14,6 +14,9 @@ pub struct AppConfig {
     pub last_dir: PathBuf,
     pub filter_audio: bool,
     pub filter_video: bool,
+    pub osd_show_clock: bool,
+    pub osd_show_remaining: bool,
+    pub osd_clock_analog: bool,
     pub timestamps: HashMap<String, SavedTimestamp>,
 }
 
@@ -48,6 +51,9 @@ impl AppConfig {
             last_dir: default_dir,
             filter_audio: true,
             filter_video: true,
+            osd_show_clock: false,
+            osd_show_remaining: false,
+            osd_clock_analog: false,
             timestamps: Self::load_timestamps(),
         };
 
@@ -68,7 +74,10 @@ impl AppConfig {
                             cfg.theme = val.to_string();
                         }
                         "filter_audio" => { cfg.filter_audio = val != "false"; }
-                    "filter_video" => { cfg.filter_video = val != "false"; }
+                        "filter_video" => { cfg.filter_video = val != "false"; }
+                        "osd_show_clock" => { cfg.osd_show_clock = val == "true"; }
+                        "osd_show_remaining" => { cfg.osd_show_remaining = val == "true"; }
+                        "osd_clock_analog" => { cfg.osd_clock_analog = val == "true"; }
                     "last_dir" if !val.is_empty() => {
                             let p = PathBuf::from(val);
                             if p.is_dir() {
@@ -92,12 +101,18 @@ theme = {}
 last_dir = {}
 filter_audio = {}
 filter_video = {}
+osd_show_clock = {}
+osd_show_remaining = {}
+osd_clock_analog = {}
 ",
             self.language,
             self.theme,
             self.last_dir.to_string_lossy(),
             self.filter_audio,
-            self.filter_video
+            self.filter_video,
+            self.osd_show_clock,
+            self.osd_show_remaining,
+            self.osd_clock_analog
         );
         let _ = fs::write(Self::config_path(), content);
     }

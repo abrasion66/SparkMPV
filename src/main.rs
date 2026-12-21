@@ -13,6 +13,7 @@ mod lang;
 mod library;
 mod menu;
 mod mpris;
+mod osd;
 mod other;
 mod player;
 mod playlist;
@@ -83,8 +84,63 @@ struct OsdMessage {
     shown_at: std::time::Instant,
 }
 
+struct BgPlaylistState {
+    items: Vec<PathBuf>,
+    items_hash: u64,
+    current_index: Option<usize>,
+    current_path: Option<PathBuf>,
+    shuffle: bool,
+    next_index: Option<usize>,
+    skip_active: bool,
+    skip_ranges: Vec<(f64, f64)>,
+    last_skip_at: Option<std::time::Instant>,
+    pending_skip_osd: bool,
+    last_switch_at: std::time::Instant,
+    pending_advance: Option<(usize, PathBuf)>,
+    pending_stop: bool,
+    cleared_paths: Vec<PathBuf>,
+    shutdown: bool,
+}
+
+fn bg_items_hash(items: &[PathBuf]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    items.hash(&mut h);
+    h.finish()
+}
+
+fn bg_pick_next_index(
+    len: usize,
+    current: usize,
+    shuffle: bool,
+    preselected: Option<usize>,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    if shuffle {
+        if let Some(next) = preselected.filter(|&n| n < len && (len == 1 || n != current)) {
+            Some(next)
+        } else if len == 1 {
+            Some(0)
+        } else {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as usize)
+                .unwrap_or(0);
+            let r = nanos % (len - 1);
+            Some(if r >= current { r + 1 } else { r })
+        }
+    } else if current + 1 < len {
+        Some(current + 1)
+    } else {
+        None
+    }
+}
+
 pub struct SparkPlayerApp {
     mpv: Arc<Mpv>,
+    bg_playlist: Arc<std::sync::Mutex<BgPlaylistState>>,
     config: AppConfig,
     lang: LangManager,
     menu: MenuBar,
@@ -158,8 +214,252 @@ impl SparkPlayerApp {
         let menu = MenuBar::new();
         let initial_layout = menu.layout;
 
+        let init_items_hash = bg_items_hash(&playlist.items);
+        let bg_playlist = Arc::new(std::sync::Mutex::new(BgPlaylistState {
+            items: playlist.items.clone(),
+            items_hash: init_items_hash,
+            current_index: None,
+            current_path: None,
+            shuffle: playlist.shuffle,
+            next_index: None,
+            skip_active: false,
+            skip_ranges: Vec::new(),
+            last_skip_at: None,
+            pending_skip_osd: false,
+            last_switch_at: std::time::Instant::now(),
+            pending_advance: None,
+            pending_stop: false,
+            cleared_paths: Vec::new(),
+            shutdown: false,
+        }));
+
+        {
+            let mpv_bg = Arc::clone(&mpv);
+            let bg_state = Arc::clone(&bg_playlist);
+            let ctx_bg = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                enum BgAction {
+                    None,
+                    Seek(f64),
+                    Load(PathBuf),
+                    Stop,
+                }
+
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    let (check_skip, can_check) = {
+                        let Ok(state) = bg_state.lock() else {
+                            break;
+                        };
+                        if state.shutdown {
+                            break;
+                        }
+                        let ready = state.current_index.is_some()
+                            && state.last_switch_at.elapsed().as_millis() >= 600;
+                        let cs = ready
+                            && state.skip_active
+                            && !state.skip_ranges.is_empty()
+                            && state
+                                .last_skip_at
+                                .is_none_or(|t| t.elapsed().as_millis() >= 1500);
+                        (cs, ready)
+                    };
+                    if !can_check {
+                        continue;
+                    }
+
+                    let eof = mpv_bg
+                        .get_property::<bool>("eof-reached")
+                        .unwrap_or(false);
+
+                    let mut bg_action = BgAction::None;
+
+                    if eof {
+                        let raw_path = mpv_bg.get_property::<String>("path").unwrap_or_default();
+                        let Ok(mut state) = bg_state.lock() else {
+                            break;
+                        };
+                        if state.shutdown {
+                            break;
+                        }
+                        let Some(cur_idx) = state.current_index else {
+                            continue;
+                        };
+                        if state.last_switch_at.elapsed().as_millis() < 600 {
+                            continue;
+                        }
+                        if let Some(ref cp) = state.current_path
+                            && !raw_path.is_empty()
+                        {
+                            let real_mpv =
+                                detect::resolve_real_path(std::path::Path::new(&raw_path));
+                            let real_cur = detect::resolve_real_path(cp);
+                            if real_mpv != real_cur {
+                                continue;
+                            }
+                        }
+
+                        if let Some(finished) = state
+                            .current_path
+                            .clone()
+                            .or_else(|| state.items.get(cur_idx).cloned())
+                        {
+                            state.cleared_paths.push(finished);
+                        }
+                        state.skip_ranges.clear();
+                        state.last_skip_at = None;
+
+                        if let Some(next_idx) = bg_pick_next_index(
+                            state.items.len(),
+                            cur_idx,
+                            state.shuffle,
+                            state.next_index,
+                        ) {
+                            let next_path = state.items[next_idx].clone();
+                            let following = bg_pick_next_index(
+                                state.items.len(),
+                                next_idx,
+                                state.shuffle,
+                                None,
+                            );
+                            state.current_index = Some(next_idx);
+                            state.current_path = Some(next_path.clone());
+                            state.next_index = following;
+                            state.pending_advance = Some((next_idx, next_path.clone()));
+                            state.pending_stop = false;
+                            state.last_switch_at = std::time::Instant::now();
+                            bg_action = BgAction::Load(next_path);
+                        } else {
+                            state.current_index = None;
+                            state.current_path = None;
+                            state.next_index = None;
+                            state.pending_advance = None;
+                            state.pending_stop = true;
+                            state.last_switch_at = std::time::Instant::now();
+                            bg_action = BgAction::Stop;
+                        }
+                    } else if check_skip {
+                        let paused = mpv_bg.get_property::<bool>("pause").unwrap_or(true);
+                        if !paused {
+                            let dur = mpv_bg.get_property::<f64>("duration").unwrap_or(0.0);
+                            if dur > 0.0 {
+                                let pos = mpv_bg.get_property::<f64>("time-pos").unwrap_or(0.0);
+                                let raw_path =
+                                    mpv_bg.get_property::<String>("path").unwrap_or_default();
+                                let Ok(mut state) = bg_state.lock() else {
+                                    break;
+                                };
+                                if state.shutdown {
+                                    break;
+                                }
+                                let Some(cur_idx) = state.current_index else {
+                                    continue;
+                                };
+                                if !state.skip_active
+                                    || state.last_switch_at.elapsed().as_millis() < 600
+                                    || state
+                                        .last_skip_at
+                                        .is_some_and(|t| t.elapsed().as_millis() < 1500)
+                                {
+                                    continue;
+                                }
+                                if let Some(ref cp) = state.current_path
+                                    && !raw_path.is_empty()
+                                {
+                                    let real_mpv =
+                                        detect::resolve_real_path(std::path::Path::new(&raw_path));
+                                    let real_cur = detect::resolve_real_path(cp);
+                                    if real_mpv != real_cur {
+                                        continue;
+                                    }
+                                }
+                                if let Some(&(_, end_t)) = state
+                                    .skip_ranges
+                                    .iter()
+                                    .find(|&&(s, e)| pos >= s && pos < e - 0.15)
+                                {
+                                    if end_t >= dur - 0.1 {
+                                        if let Some(finished) = state
+                                            .current_path
+                                            .clone()
+                                            .or_else(|| state.items.get(cur_idx).cloned())
+                                        {
+                                            state.cleared_paths.push(finished);
+                                        }
+                                        state.skip_ranges.clear();
+                                        state.last_skip_at = None;
+                                        if let Some(next_idx) = bg_pick_next_index(
+                                            state.items.len(),
+                                            cur_idx,
+                                            state.shuffle,
+                                            state.next_index,
+                                        ) {
+                                            let next_path = state.items[next_idx].clone();
+                                            let following = bg_pick_next_index(
+                                                state.items.len(),
+                                                next_idx,
+                                                state.shuffle,
+                                                None,
+                                            );
+                                            state.current_index = Some(next_idx);
+                                            state.current_path = Some(next_path.clone());
+                                            state.next_index = following;
+                                            state.pending_advance =
+                                                Some((next_idx, next_path.clone()));
+                                            state.pending_stop = false;
+                                            state.last_switch_at = std::time::Instant::now();
+                                            bg_action = BgAction::Load(next_path);
+                                        } else {
+                                            state.current_index = None;
+                                            state.current_path = None;
+                                            state.next_index = None;
+                                            state.pending_advance = None;
+                                            state.pending_stop = true;
+                                            state.last_switch_at = std::time::Instant::now();
+                                            bg_action = BgAction::Stop;
+                                        }
+                                    } else {
+                                        state.last_skip_at = Some(std::time::Instant::now());
+                                        state.pending_skip_osd = true;
+                                        bg_action = BgAction::Seek(end_t);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    match bg_action {
+                        BgAction::Seek(target) => {
+                            if mpv_bg.set_property("time-pos", target).is_err() {
+                                let arg = format!("{target:.3}");
+                                let _ = mpv_bg.command("seek", &[arg.as_str(), "absolute+exact"]);
+                            }
+                            ctx_bg.request_repaint();
+                        }
+                        BgAction::Load(next_path) => {
+                            let _ = mpv_bg.set_property("start", "none");
+                            let _ = mpv_bg.command(
+                                "loadfile",
+                                &[&next_path.to_string_lossy(), "replace"],
+                            );
+                            let _ = mpv_bg.set_property("pause", false);
+                            ctx_bg.request_repaint();
+                        }
+                        BgAction::Stop => {
+                            let _ = mpv_bg.command("stop", &[]);
+                            let _ = mpv_bg.set_property("start", "none");
+                            let _ = mpv_bg.set_property("pause", false);
+                            ctx_bg.request_repaint();
+                        }
+                        BgAction::None => {}
+                    }
+                }
+            });
+        }
+
         let mut app = Self {
             mpv,
+            bg_playlist,
             config,
             lang,
             menu,
@@ -612,6 +912,7 @@ impl SparkPlayerApp {
                 .command("loadfile", &[&path.to_string_lossy(), "replace"]);
             let _ = self.mpv.set_property("pause", false);
             self.player.is_paused = false;
+            self.push_bg_playlist_state(true);
         }
     }
 
@@ -648,6 +949,7 @@ impl SparkPlayerApp {
         self.player.is_paused = false;
         self.pending_seek = None;
         self.last_saved_pos = -1.0;
+        self.push_bg_playlist_state(true);
     }
 
     fn handle_control_action(&mut self, action: ControlAction) {
@@ -819,7 +1121,125 @@ impl SparkPlayerApp {
         }
     }
 
+    fn push_bg_playlist_state(&self, reset_switch_timer: bool) {
+        let Ok(mut state) = self.bg_playlist.lock() else {
+            return;
+        };
+        let hash = bg_items_hash(&self.playlist.items);
+        let cur_idx = self.playlist.current_index;
+        let cur_path = cur_idx.and_then(|i| self.playlist.items.get(i).cloned());
+        let next_idx = cur_idx.and_then(|c| {
+            bg_pick_next_index(
+                self.playlist.items.len(),
+                c,
+                self.playlist.shuffle,
+                self.playlist.next_shuffle_idx,
+            )
+        });
+        let eff_skip_active = self.skip.active && !self.skip.open;
+        let eff_ranges: Vec<(f64, f64)> = if eff_skip_active && cur_path.is_some() {
+            self.skip.effective_ranges(cur_path.as_deref())
+        } else {
+            Vec::new()
+        };
+        let changed = reset_switch_timer
+            || state.items_hash != hash
+            || state.current_index != cur_idx
+            || state.shuffle != self.playlist.shuffle
+            || state.next_index != next_idx
+            || state.skip_active != eff_skip_active
+            || state.skip_ranges != eff_ranges;
+        if !changed {
+            return;
+        }
+        if state.items_hash != hash {
+            state.items = self.playlist.items.clone();
+            state.items_hash = hash;
+        }
+        state.current_index = cur_idx;
+        state.current_path = cur_path;
+        state.shuffle = self.playlist.shuffle;
+        state.next_index = next_idx;
+        state.skip_active = eff_skip_active;
+        state.skip_ranges = eff_ranges;
+        if reset_switch_timer {
+            state.pending_advance = None;
+            state.pending_stop = false;
+            state.pending_skip_osd = false;
+            state.last_skip_at = None;
+            state.last_switch_at = std::time::Instant::now();
+        }
+    }
+
+    fn sync_bg_playlist_state(&mut self) {
+        let (cleared, pending_adv, pending_stop, pending_skip_osd, bg_next) = {
+            let Ok(mut state) = self.bg_playlist.lock() else {
+                return;
+            };
+            let cleared = std::mem::take(&mut state.cleared_paths);
+            let pending_adv = state.pending_advance.take();
+            let pending_stop = std::mem::take(&mut state.pending_stop);
+            let pending_skip_osd = std::mem::take(&mut state.pending_skip_osd);
+            let bg_next = state.next_index;
+            (cleared, pending_adv, pending_stop, pending_skip_osd, bg_next)
+        };
+
+        for p in cleared {
+            self.config.clear_timestamp(&p);
+            let real = detect::resolve_real_path(&p);
+            if real != p {
+                self.config.clear_timestamp(&real);
+            }
+        }
+
+        if pending_skip_osd {
+            self.skip.reset_skip_guard();
+            self.show_osd(
+                format!("⏭ {}", self.lang.entry("Skip").label),
+                None,
+                accent_orange(),
+            );
+        }
+
+        if pending_stop {
+            self.pending_start_reset = None;
+            self.skip.cancel_scan();
+            self.skip.reset_skip_guard();
+            self.playlist.current_index = None;
+            self.player.is_paused = false;
+            self.pending_seek = None;
+            self.last_saved_pos = -1.0;
+        } else if let Some((new_idx, new_path)) = pending_adv {
+            let resolved_idx = if self.playlist.items.get(new_idx) == Some(&new_path) {
+                Some(new_idx)
+            } else {
+                self.playlist.items.iter().position(|p| p == &new_path)
+            };
+            if let Some(idx) = resolved_idx {
+                self.playlist.current_index = Some(idx);
+                self.playlist.selected_idx = idx;
+                self.playlist.focus_selected();
+                self.playlist.next_shuffle_idx = if self.playlist.shuffle {
+                    bg_next
+                } else {
+                    None
+                };
+                self.playlist.ensure_next_shuffle();
+                self.config.save_playlist(&self.playlist.items, idx);
+                self.player.is_paused = false;
+                self.pending_seek = None;
+                self.pending_start_reset = None;
+                self.last_saved_pos = -1.0;
+                self.skip.reset_skip_guard();
+                self.skip.cancel_scan();
+            }
+        }
+
+        self.push_bg_playlist_state(false);
+    }
+
     fn sync_playback_state(&mut self) {
+        self.sync_bg_playlist_state();
         let cur_bg_path = self.current_media_path();
         let raw_mpv_path = self.mpv.get_property::<String>("path").unwrap_or_default();
         let switching_file = self.pending_start_reset.as_ref().is_some_and(|(tp, t)| {
@@ -1902,6 +2322,10 @@ impl SparkPlayerApp {
 
 impl Drop for SparkPlayerApp {
     fn drop(&mut self) {
+        self.sync_bg_playlist_state();
+        if let Ok(mut state) = self.bg_playlist.lock() {
+            state.shutdown = true;
+        }
         self.save_current_timestamp();
         self.config
             .save_playlist(&self.playlist.items, self.playlist.selected_idx);
@@ -2091,6 +2515,28 @@ impl eframe::App for SparkPlayerApp {
                             .notify_seeked((seek_pos.max(0.0) * 1_000_000.0) as i64);
                     }
                     self.paint_video_osd(ui.ctx(), screen_rect);
+                    let osd_top = if top_menu_visible { 36.0 } else { 12.0 };
+                    let osd_rect = if self.pl_overlay.visible && self.fs_controls.controls_visible {
+                        let panel_w = 340.0_f32.min((screen_rect.width() * 0.42).max(260.0));
+                        egui::Rect::from_min_max(
+                            screen_rect.min,
+                            egui::Pos2::new(
+                                (screen_rect.right() - panel_w - 24.0)
+                                    .max(screen_rect.left() + 120.0),
+                                screen_rect.bottom(),
+                            ),
+                        )
+                    } else {
+                        screen_rect
+                    };
+                    osd::paint(
+                        ui.ctx(),
+                        osd_rect,
+                        &self.mpv,
+                        &self.config,
+                        is_playing,
+                        osd_top,
+                    );
                 });
             if let Some(menu_action) = fs_menu_action {
                 self.handle_menu_action(ui.ctx(), menu_action);
@@ -2125,6 +2571,14 @@ impl eframe::App for SparkPlayerApp {
                 self.mpris
                     .notify_seeked((seek_pos.max(0.0) * 1_000_000.0) as i64);
             }
+            osd::paint(
+                ui.ctx(),
+                dock_rect,
+                &self.mpv,
+                &self.config,
+                is_playing,
+                10.0,
+            );
             return;
         }
 
@@ -2144,6 +2598,14 @@ impl eframe::App for SparkPlayerApp {
                         &mut self.player,
                         ui.max_rect(),
                         is_playing,
+                    );
+                    osd::paint(
+                        ui.ctx(),
+                        ui.max_rect(),
+                        &self.mpv,
+                        &self.config,
+                        is_playing,
+                        10.0,
                     );
                 }
 
@@ -2258,12 +2720,24 @@ impl eframe::App for SparkPlayerApp {
                             };
 
                             let video_h = (ui.available_height() - 78.0).max(40.0);
+                            let mut grid_osd_rect = egui::Rect::NOTHING;
                             ui.allocate_ui(Vec2::new(ui.available_width(), video_h), |ui| {
+                                grid_osd_rect = ui.max_rect();
                                 if !self.fs_overlay.active && self.player.ui(ui, is_playing) {
                                     self.fs_return_layout = UiLayout::SparkGrid;
                                     self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
                                 }
                             });
+                            if !self.fs_overlay.active {
+                                osd::paint(
+                                    ui.ctx(),
+                                    grid_osd_rect,
+                                    &self.mpv,
+                                    &self.config,
+                                    is_playing,
+                                    6.0,
+                                );
+                            }
 
                             ui.add_space(4.0);
 

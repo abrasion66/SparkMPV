@@ -164,3 +164,11 @@ Skip Ranges (Intros & Outros) = Skip Ranges (Intros & Outros)
 Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video. = Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video.
 Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video). = Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video).
 Skip ranges are shared automatically across similar episodes of the same series. = Skip ranges are shared automatically across similar episodes of the same series.
+
+# OSD Menu
+OSD = OSD
+Show clock = Show clock
+Show remaining time = Show remaining time
+Clock style = Clock style
+Digital = Digital
+Analog = Analog

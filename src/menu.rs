@@ -412,6 +412,7 @@ impl MenuBar {
                     }
                 },
             );
+            crate::osd::menu_ui(ui, lang, config);
             if ui
                 .button(format!("❓ {}", lang.entry("Help (F1)").label))
                 .clicked()

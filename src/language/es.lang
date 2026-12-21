@@ -164,3 +164,11 @@ Skip Ranges (Intros & Outros) = Rangos Skip (intros y finales)
 Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video. = Pulsa Skip a la izquierda de Capítulos para pausar y abrir el editor en la parte inferior del vídeo.
 Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video). = Arrastra sobre la barra para crear un rango, o usa [ Inicio (hasta el fin), Fin ] (desde 00:00) o + Añadir rango (todo el vídeo).
 Skip ranges are shared automatically across similar episodes of the same series. = Los rangos Skip se comparten automáticamente entre los episodios similares de la misma serie.
+
+# Menú OSD
+OSD = OSD
+Show clock = Mostrar la hora
+Show remaining time = Mostrar el tiempo restante
+Clock style = Estilo de reloj
+Digital = Digital
+Analog = Analógico
