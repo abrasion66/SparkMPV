@@ -132,14 +132,16 @@ In = Début
 Out = Fin
 Add range = Ajouter une plage
 Clear = Vider
-Drag directly on the bar to select a range = Glisse directement sur la barre pour sélectionner une plage
+Click + Add range, then use In / Out on each entry = Clique sur + Ajouter une plage, puis utilise In / Out sur chaque entrée
 Return to playback position = Revenir à la position de lecture
 Set start (defaults end to video end) = Définir le début (fin = fin de la vidéo par défaut)
 Set end (defaults start to video start) = Définir la fin (début = 00:00 par défaut)
-Add full-length range (drag handles to trim) = Ajouter une plage complète (glisse les poignées pour ajuster)
+Add a new range starting at the current frame = Ajouter une nouvelle plage à partir de l'image actuelle
 Jump to start = Aller au début
 Audio/video signature ready = Signature audio/vidéo prête
 Analyzing audio & image every 5s = Analyse son & image toutes les 5 s
+Set start to current frame = Définir le début sur l'image actuelle
+Set end to current frame = Définir la fin sur l'image actuelle
 
 # Onglets d'aide et documentation
 Shortcuts = Raccourcis

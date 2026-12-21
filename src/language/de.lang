@@ -132,14 +132,16 @@ In = Start
 Out = Ende
 Add range = Bereich hinzufügen
 Clear = Leeren
-Drag directly on the bar to select a range = Direkt auf der Leiste ziehen, um einen Bereich zu wählen
+Click + Add range, then use In / Out on each entry = Auf + Bereich hinzufügen klicken, dann In / Out pro Eintrag nutzen
 Return to playback position = Zur Wiedergabeposition zurückkehren
 Set start (defaults end to video end) = Start setzen (Ende = Videoende als Standard)
 Set end (defaults start to video start) = Ende setzen (Start = 00:00 als Standard)
-Add full-length range (drag handles to trim) = Vollen Bereich hinzufügen (Griffe ziehen)
+Add a new range starting at the current frame = Neuen Bereich ab aktuellem Bild hinzufügen
 Jump to start = Zum Start springen
 Audio/video signature ready = Audio-/Videosignatur bereit
 Analyzing audio & image every 5s = Audio & Bild werden alle 5 s analysiert
+Set start to current frame = Start auf aktuelles Bild setzen
+Set end to current frame = Ende auf aktuelles Bild setzen
 
 # Hilfe-Reiter und Dokumentation
 Shortcuts = Tastenkürzel

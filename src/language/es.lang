@@ -132,14 +132,16 @@ In = Inicio
 Out = Fin
 Add range = Añadir rango
 Clear = Vaciar
-Drag directly on the bar to select a range = Arrastra directamente sobre la barra para seleccionar un rango
+Click + Add range, then use In / Out on each entry = Haz clic en + Añadir rango y luego usa In / Out en cada entrada
 Return to playback position = Volver a la posición de reproducción
 Set start (defaults end to video end) = Fijar inicio (fin = final del vídeo por defecto)
 Set end (defaults start to video start) = Fijar fin (inicio = 00:00 por defecto)
-Add full-length range (drag handles to trim) = Añadir rango completo (arrastra los tiradores para ajustar)
+Add a new range starting at the current frame = Añadir un nuevo rango desde el fotograma actual
 Jump to start = Ir al inicio
 Audio/video signature ready = Firma de audio/vídeo lista
 Analyzing audio & image every 5s = Analizando audio e imagen cada 5 s
+Set start to current frame = Fijar inicio en el fotograma actual
+Set end to current frame = Fijar fin en el fotograma actual
 
 # Pestañas de ayuda y documentación
 Shortcuts = Atajos

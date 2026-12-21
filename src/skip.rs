@@ -25,6 +25,8 @@ const SIG_AUD_FRAME_SECS: f64 = SIG_AUD_WIN as f64 / SIG_AUD_RATE as f64;
 const SIG_AUD_BANDS: usize = 4;
 const SIG_AUD_MAX_SECS: f64 = 6.0;
 const SCAN_STEP_SECS: f64 = 5.0;
+const BLACK_SEARCH_SECS: f64 = 5.0;
+const BLACK_SEARCH_STEP_SECS: f64 = 0.25;
 const AUD_BAND_FREQS: [[f32; 2]; SIG_AUD_BANDS] = [
     [90.0, 140.0],
     [230.0, 320.0],
@@ -111,6 +113,7 @@ struct SigCaptureResult {
     bucket_key: String,
     orig_start: f64,
     orig_end: f64,
+    snapped_start: f64,
     sig: Option<SkipSignature>,
 }
 
@@ -135,21 +138,6 @@ struct ScanJob {
     checked_up_to: usize,
 }
 
-#[derive(Clone, Copy)]
-enum DragState {
-    Handle {
-        idx: usize,
-        is_start: bool,
-        grab_offset: f64,
-    },
-    Create {
-        anchor_time: f64,
-        current_time: f64,
-        anchor_x: f32,
-        moved: bool,
-    },
-}
-
 pub struct SkipManager {
     pub open: bool,
     pub active: bool,
@@ -157,11 +145,10 @@ pub struct SkipManager {
     per_similar: HashMap<String, Vec<SkipRange>>,
     per_folder: HashMap<String, Vec<SkipRange>>,
     ref_durations: HashMap<String, f64>,
-    /// Detected (start, skip_len) per canonical file_key and range index.
+    /// Detected (start, skip_len) per canonical file_key and range index (memory only).
     detected: HashMap<String, HashMap<usize, (f64, f64)>>,
-    dragging: Option<DragState>,
-    pending_in_range: Option<usize>,
-    pending_out_range: Option<usize>,
+    scrubbing: bool,
+    selected_idx: Option<usize>,
     saved_pos: Option<f64>,
     saved_was_paused: bool,
     saved_path: String,
@@ -565,8 +552,48 @@ fn extract_audio_signature(path: &Path, start_s: f64, dur_s: f64) -> Option<Vec<
     Some(quantized)
 }
 
-fn capture_signature(path: &Path, start: f64, end: f64) -> Option<SkipSignature> {
-    let skip_len = (end - start).max(0.5);
+fn is_black_frame(frame: &[u8]) -> bool {
+    if frame.len() < SIG_IMG_LEN {
+        return false;
+    }
+    let (mean, std) = frame_stats_u8(frame);
+    mean <= 18.0 && std <= 8.0
+}
+
+/// Searches backwards up to 5 seconds before `anchor_t` for a black frame.
+/// Returns the black frame timestamp if found, otherwise keeps `anchor_t`.
+fn snap_to_preceding_black_frame(path: &Path, anchor_t: f64) -> f64 {
+    if anchor_t <= 0.05 {
+        return anchor_t.max(0.0);
+    }
+    let min_t = (anchor_t - BLACK_SEARCH_SECS).max(0.0);
+    let mut t = anchor_t;
+    while t >= min_t {
+        if let Some(frame) = extract_image_frame(path, t)
+            && is_black_frame(&frame)
+        {
+            return t;
+        }
+        if t <= min_t {
+            break;
+        }
+        t = (t - BLACK_SEARCH_STEP_SECS).max(min_t);
+    }
+    anchor_t
+}
+
+fn capture_signature(
+    path: &Path,
+    start: f64,
+    end: f64,
+    snap_black: bool,
+) -> (f64, Option<SkipSignature>) {
+    let eff_start = if snap_black {
+        snap_to_preceding_black_frame(path, start).min((end - 0.5).max(0.0))
+    } else {
+        start
+    };
+    let skip_len = (end - eff_start).max(0.5);
     let max_off = (skip_len - 0.35).max(0.0);
     let mut chosen_img = Vec::new();
     let mut chosen_off = 0.0_f64;
@@ -574,7 +601,7 @@ fn capture_signature(path: &Path, start: f64, end: f64) -> Option<SkipSignature>
         if off > 0.0 && off >= max_off {
             break;
         }
-        if let Some(frame) = extract_image_frame(path, start + off) {
+        if let Some(frame) = extract_image_frame(path, eff_start + off) {
             let (_, std) = frame_stats_u8(&frame);
             if std >= 8.0 {
                 chosen_img = frame;
@@ -597,7 +624,7 @@ fn capture_signature(path: &Path, start: f64, end: f64) -> Option<SkipSignature>
             if off >= max_off {
                 break;
             }
-            if let Some(frame) = extract_image_frame(path, start + off) {
+            if let Some(frame) = extract_image_frame(path, eff_start + off) {
                 chosen_img.extend_from_slice(&frame);
             } else {
                 break;
@@ -607,7 +634,7 @@ fn capture_signature(path: &Path, start: f64, end: f64) -> Option<SkipSignature>
 
     let aud_dur = skip_len.clamp(1.0, SIG_AUD_MAX_SECS);
     let aud = if skip_len >= 1.0 {
-        extract_audio_signature(path, start, aud_dur).unwrap_or_default()
+        extract_audio_signature(path, eff_start, aud_dur).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -619,7 +646,7 @@ fn capture_signature(path: &Path, start: f64, end: f64) -> Option<SkipSignature>
         aud,
         source_key: file_key(path),
     };
-    if sig.is_usable() { Some(sig) } else { None }
+    (eff_start, if sig.is_usable() { Some(sig) } else { None })
 }
 
 fn image_sequence_similarity(path: &Path, probe_t: f64, dur: f64, sig: &SkipSignature) -> f32 {
@@ -799,11 +826,12 @@ fn scan_video_every_5s(
                                 best_score >= 0.78
                             };
                             if accepted {
+                                let snapped_t = snap_to_preceding_black_frame(&path, refined_t);
                                 job.matched = true;
                                 let _ = tx.send(ScanMsg::Matched {
                                     file_key: fk.clone(),
                                     range_idx: job.range_idx,
-                                    detected_start: refined_t,
+                                    detected_start: snapped_t,
                                     skip_len: (job.end - job.start).max(0.5),
                                 });
                             }
@@ -887,12 +915,13 @@ fn scan_video_every_5s(
                         }
                         rt += 0.5;
                     }
+                    let snapped_t = snap_to_preceding_black_frame(&path, best_t);
                     jobs[ji].matched = true;
                     let skip_len = (jobs[ji].end - jobs[ji].start).max(0.5);
                     let _ = tx.send(ScanMsg::Matched {
                         file_key: fk.clone(),
                         range_idx: jobs[ji].range_idx,
-                        detected_start: best_t,
+                        detected_start: snapped_t,
                         skip_len,
                     });
                 }
@@ -919,9 +948,8 @@ impl SkipManager {
             per_folder: HashMap::new(),
             ref_durations: HashMap::new(),
             detected: HashMap::new(),
-            dragging: None,
-            pending_in_range: None,
-            pending_out_range: None,
+            scrubbing: false,
+            selected_idx: None,
             saved_pos: None,
             saved_was_paused: false,
             saved_path: String::new(),
@@ -1173,13 +1201,15 @@ impl SkipManager {
         bucket_key: &str,
         start: f64,
         end: f64,
+        snap_black: bool,
     ) {
         let req_key = format!(
-            "{}|{}|{:.2}|{:.2}|{}",
+            "{}|{}|{:.2}|{:.2}|{}|{}",
             scope.as_str(),
             bucket_key,
             start,
             end,
+            if snap_black { 1 } else { 0 },
             file_key(path)
         );
         if self.inflight_sigs.contains(&req_key) || self.failed_sigs.contains(&req_key) {
@@ -1190,13 +1220,14 @@ impl SkipManager {
         let path_buf = path.to_path_buf();
         let bkey = bucket_key.to_string();
         std::thread::spawn(move || {
-            let sig = capture_signature(&path_buf, start, end);
+            let (snapped_start, sig) = capture_signature(&path_buf, start, end, snap_black);
             let _ = tx.send(SigCaptureResult {
                 req_key,
                 scope,
                 bucket_key: bkey,
                 orig_start: start,
                 orig_end: end,
+                snapped_start,
                 sig,
             });
         });
@@ -1220,7 +1251,14 @@ impl SkipManager {
                             && (r.end - res.orig_end).abs() < 0.05
                     })
                 {
+                    let snapped = res.snapped_start.clamp(0.0, (r.end - 0.5).max(0.0));
+                    if (snapped - r.start).abs() > 0.01 {
+                        r.start = snapped;
+                    }
                     r.sig = Some(sig);
+                    list.sort_by(|a, b| {
+                        a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal)
+                    });
                     need_save = true;
                     // Force re-scan for other episodes now that signature is available
                     self.last_scan_key.clear();
@@ -1286,7 +1324,7 @@ impl SkipManager {
         // Auto-capture missing signatures from the currently playing file (for legacy rules)
         for r in &snapshot {
             if r.sig.is_none() && r.end <= dur + 2.0 {
-                self.request_sig_capture(p, scope, &bkey, r.start, r.end);
+                self.request_sig_capture(p, scope, &bkey, r.start, r.end, false);
             }
         }
 
@@ -1349,9 +1387,7 @@ impl SkipManager {
     ) {
         if !self.open {
             self.open = true;
-            self.dragging = None;
-            self.pending_in_range = None;
-            self.pending_out_range = None;
+            self.scrubbing = false;
 
             if let Some(p) = current_path {
                 let fk = file_key(p);
@@ -1382,9 +1418,7 @@ impl SkipManager {
             return;
         }
         self.open = false;
-        self.dragging = None;
-        self.pending_in_range = None;
-        self.pending_out_range = None;
+        self.scrubbing = false;
         if self.dirty {
             self.save();
         }
@@ -1665,8 +1699,9 @@ impl SkipManager {
             self.ref_durations.insert(key, dur);
         }
         let (scope, bkey) = self.current_scope_and_key(path);
-        self.request_sig_capture(path, scope, &bkey, a, b);
+        self.request_sig_capture(path, scope, &bkey, a, b, true);
         self.invalidate_detection();
+        self.selected_idx = Some(idx);
         self.dirty = true;
         Some(idx)
     }
@@ -1807,9 +1842,8 @@ impl SkipManager {
                         let pk = file_key(path);
                         if self.last_target_path != pk {
                             self.last_target_path = pk.clone();
-                            self.dragging = None;
-                            self.pending_in_range = None;
-                            self.pending_out_range = None;
+                            self.scrubbing = false;
+                            self.selected_idx = None;
                         }
 
                         let pos: f64 = mpv.get_property("time-pos").unwrap_or(0.0).max(0.0);
@@ -1829,8 +1863,8 @@ impl SkipManager {
 
                         ui.add_space(6.0);
 
-                        // Interactive Timeline Bar: drag start/end handles to trim, drag anywhere else to create (or click to preview)
-                        let timeline_h = 38.0_f32;
+                        // Timeline Bar: visual overview of ranges + click/drag to scrub playhead (no handles)
+                        let timeline_h = 34.0_f32;
                         let (tl_rect, tl_resp) = ui.allocate_exact_size(
                             Vec2::new(ui.available_width(), timeline_h),
                             egui::Sense::click_and_drag(),
@@ -1838,7 +1872,7 @@ impl SkipManager {
 
                         let track_rect = Rect::from_min_max(
                             Pos2::new(tl_rect.left() + 4.0, tl_rect.top() + 7.0),
-                            Pos2::new(tl_rect.right() - 4.0, tl_rect.bottom() - 5.0),
+                            Pos2::new(tl_rect.right() - 4.0, tl_rect.bottom() - 4.0),
                         );
 
                         let eff_dur = dur.max(1.0);
@@ -1852,169 +1886,46 @@ impl SkipManager {
                         };
 
                         let pointer_pos = ui.input(|i| i.pointer.interact_pos());
-                        let hover_pos = ui.input(|i| i.pointer.hover_pos());
                         let pointer_down = ui.input(|i| i.pointer.primary_down());
                         let pointer_pressed = ui.input(|i| i.pointer.primary_pressed());
 
-                        let mut active_ranges: Vec<SkipRange> = {
-                            let (map, key) = self.current_map_and_key(path);
-                            map.get(&key).cloned().unwrap_or_default()
-                        };
-
-                        // Closest start/end handle hit-test (10px tolerance, no block-body drag)
-                        let mut hit_handle: Option<(usize, bool)> = None; // (idx, is_start)
-                        if let Some(hp) = hover_pos.or(pointer_pos)
-                            && track_rect.expand(6.0).contains(hp)
-                        {
-                            let handle_tol = 10.0_f32;
-                            let mut best_dist = handle_tol + 0.01;
-                            for (i, r) in active_ranges.iter().enumerate() {
-                                let d0 = (hp.x - time_to_x(r.start)).abs();
-                                if d0 <= handle_tol && d0 < best_dist {
-                                    best_dist = d0;
-                                    hit_handle = Some((i, true));
-                                }
-                                let d1 = (hp.x - time_to_x(r.end)).abs();
-                                if d1 <= handle_tol && d1 < best_dist {
-                                    best_dist = d1;
-                                    hit_handle = Some((i, false));
-                                }
+                        if !pointer_down && self.scrubbing {
+                            self.scrubbing = false;
+                            if dur > 0.0
+                                && let Some(pp) = pointer_pos
+                            {
+                                let t = x_to_time(pp.x);
+                                self.seek_preview_throttled(mpv, t, true);
+                                seek_preview = Some(t);
                             }
-                        }
-
-                        // Handle drag release
-                        if !pointer_down
-                            && let Some(prev_drag) = self.dragging.take()
-                        {
-                            match prev_drag {
-                                DragState::Create {
-                                    anchor_time,
-                                    current_time,
-                                    moved,
-                                    ..
-                                } => {
-                                    if moved && (current_time - anchor_time).abs() >= 0.5 {
-                                        self.add_range(path, anchor_time, current_time, dur);
-                                        self.sort_ranges(path);
-                                        self.pending_in_range = None;
-                                        self.pending_out_range = None;
-                                    } else if dur > 0.0 {
-                                        self.seek_preview_throttled(mpv, anchor_time, true);
-                                        seek_preview = Some(anchor_time);
-                                    }
-                                }
-                                DragState::Handle { idx, is_start, .. } => {
-                                    let trimmed = active_ranges.get(idx).map(|r| (r.start, r.end));
-                                    if let Some((rs, re)) = trimmed {
-                                        let final_t = if is_start { rs } else { re };
-                                        if dur > 0.0 {
-                                            self.seek_preview_throttled(mpv, final_t, true);
-                                            seek_preview = Some(final_t);
-                                        }
-                                        // Re-capture audio/video signature at the trimmed position
-                                        let (scope, bkey) = self.current_scope_and_key(path);
-                                        self.request_sig_capture(path, scope, &bkey, rs, re);
-                                        self.invalidate_detection();
-                                    }
-                                    self.sort_ranges(path);
-                                    self.dirty = true;
-                                }
-                            }
-                            let (map, key) = self.current_map_and_key(path);
-                            active_ranges = map.get(&key).cloned().unwrap_or_default();
-                        }
-
-                        // Handle drag start on press
-                        if pointer_pressed
+                        } else if pointer_pressed
                             && dur > 0.0
                             && let Some(pp) = pointer_pos
                             && track_rect.expand(6.0).contains(pp)
                         {
-                            if let Some((idx, is_start)) = hit_handle {
-                                let cur_t = if is_start {
-                                    active_ranges[idx].start
-                                } else {
-                                    active_ranges[idx].end
-                                };
-                                let grab_offset = x_to_time(pp.x) - cur_t;
-                                self.dragging = Some(DragState::Handle {
-                                    idx,
-                                    is_start,
-                                    grab_offset,
-                                });
-                            } else {
-                                let t = x_to_time(pp.x);
-                                self.dragging = Some(DragState::Create {
-                                    anchor_time: t,
-                                    current_time: t,
-                                    anchor_x: pp.x,
-                                    moved: false,
-                                });
-                                self.seek_preview_throttled(mpv, t, true);
-                                seek_preview = Some(t);
-                            }
-                        } else if let Some(mut drag) = self.dragging
+                            self.scrubbing = true;
+                            let t = x_to_time(pp.x);
+                            self.seek_preview_throttled(mpv, t, true);
+                            seek_preview = Some(t);
+                        } else if self.scrubbing
                             && dur > 0.0
                             && let Some(pp) = pointer_pos
                         {
                             let t = x_to_time(pp.x);
-                            match drag {
-                                DragState::Handle {
-                                    idx,
-                                    is_start,
-                                    grab_offset,
-                                } => {
-                                    if idx < active_ranges.len() {
-                                        let target_t = t - grab_offset;
-                                        let r = &mut active_ranges[idx];
-                                        let new_pos = if is_start {
-                                            r.start = target_t.clamp(0.0, (r.end - 0.5).max(0.0));
-                                            r.start
-                                        } else {
-                                            r.end =
-                                                target_t.clamp((r.start + 0.5).min(eff_dur), eff_dur);
-                                            r.end
-                                        };
-                                        r.sig = None;
-                                        if self.seek_preview_throttled(mpv, new_pos, false) {
-                                            seek_preview = Some(new_pos);
-                                        }
-                                        let (map, key) = self.current_map_and_key(path);
-                                        map.insert(key, active_ranges.clone());
-                                        self.dirty = true;
-                                    }
-                                    self.dragging = Some(drag);
-                                }
-                                DragState::Create {
-                                    ref mut current_time,
-                                    anchor_x,
-                                    ref mut moved,
-                                    ..
-                                } => {
-                                    *current_time = t;
-                                    if (pp.x - anchor_x).abs() > 4.0 {
-                                        *moved = true;
-                                    }
-                                    if self.seek_preview_throttled(mpv, t, false) {
-                                        seek_preview = Some(t);
-                                    }
-                                    self.dragging = Some(drag);
-                                }
+                            if self.seek_preview_throttled(mpv, t, false) {
+                                seek_preview = Some(t);
                             }
                         }
 
-                        // Cursor feedback
-                        if let Some(drag) = self.dragging {
-                            let cur = match drag {
-                                DragState::Handle { .. } => CursorIcon::ResizeHorizontal,
-                                DragState::Create { .. } => CursorIcon::Crosshair,
-                            };
-                            ui.ctx().set_cursor_icon(cur);
-                        } else if hit_handle.is_some() {
-                            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                        } else if tl_resp.hovered() && dur > 0.0 {
-                            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+                        if self.scrubbing || (tl_resp.hovered() && dur > 0.0) {
+                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                         }
+
+                        let active_ranges: Vec<SkipRange> = {
+                            let (map, key) = self.current_map_and_key(path);
+                            map.get(&key).cloned().unwrap_or_default()
+                        };
+                        let det_snapshot = self.detected.get(&pk).cloned();
 
                         // Paint timeline track
                         let painter = ui.painter();
@@ -2036,21 +1947,26 @@ impl SkipManager {
                             );
                         }
 
-                        // Paint saved ranges with crisp interactive start/end handles
-                        let active_handle = match self.dragging {
-                            Some(DragState::Handle { idx, is_start, .. }) => Some((idx, is_start)),
-                            _ => hit_handle,
-                        };
-                        let mut handle_badge: Option<(f32, f64, Color32)> = None;
+                        // Paint saved ranges cleanly without drag handles
                         for (i, r) in active_ranges.iter().enumerate() {
                             let col = range_color(i);
-                            let x0 = time_to_x(r.start);
-                            let x1 = time_to_x(r.end).max(x0 + 6.0);
+                            let (ds, de) = det_snapshot
+                                .as_ref()
+                                .and_then(|m| m.get(&i).copied())
+                                .map(|(s, len)| (s, s + len))
+                                .unwrap_or((r.start, r.end));
+                            let x0 = time_to_x(ds);
+                            let x1 = time_to_x(de).max(x0 + 4.0);
                             let block = Rect::from_min_max(
                                 Pos2::new(x0, track_rect.top() + 2.0),
                                 Pos2::new(x1, track_rect.bottom() - 2.0),
                             );
-                            let alpha = if self.active { 125 } else { 70 };
+                            let is_sel = self.selected_idx == Some(i);
+                            let alpha = if self.active {
+                                if is_sel { 165 } else { 115 }
+                            } else {
+                                65
+                            };
                             painter.rect_filled(
                                 block,
                                 CornerRadius::same(4),
@@ -2059,110 +1975,19 @@ impl SkipManager {
                             painter.rect_stroke(
                                 block,
                                 CornerRadius::same(4),
-                                Stroke::new(1.5, col),
+                                Stroke::new(if is_sel { 2.0 } else { 1.2 }, col),
                                 egui::StrokeKind::Inside,
                             );
 
-                            let start_hot = active_handle == Some((i, true));
-                            let end_hot = active_handle == Some((i, false));
-                            let lw = if start_hot { 8.0_f32 } else { 6.0_f32 };
-                            let rw = if end_hot { 8.0_f32 } else { 6.0_f32 };
-
-                            let left_handle = Rect::from_min_max(
-                                block.min,
-                                Pos2::new((block.left() + lw).min(block.right()), block.bottom()),
-                            );
-                            let right_handle = Rect::from_min_max(
-                                Pos2::new((block.right() - rw).max(block.left()), block.top()),
-                                block.max,
-                            );
-                            painter.rect_filled(left_handle, CornerRadius::same(2), col);
-                            painter.rect_filled(right_handle, CornerRadius::same(2), col);
-                            // Crisp center grip line inside each handle
-                            let grip_col = Color32::from_rgba_unmultiplied(24, 24, 37, 210);
-                            painter.line_segment(
-                                [
-                                    Pos2::new(left_handle.center().x, left_handle.top() + 5.0),
-                                    Pos2::new(left_handle.center().x, left_handle.bottom() - 5.0),
-                                ],
-                                Stroke::new(1.5, grip_col),
-                            );
-                            painter.line_segment(
-                                [
-                                    Pos2::new(right_handle.center().x, right_handle.top() + 5.0),
-                                    Pos2::new(right_handle.center().x, right_handle.bottom() - 5.0),
-                                ],
-                                Stroke::new(1.5, grip_col),
-                            );
-                            if start_hot {
-                                handle_badge = Some((x0, r.start, col));
-                            } else if end_hot {
-                                handle_badge = Some((x1, r.end, col));
-                            }
-
-                            if block.width() >= 28.0 {
+                            if block.width() >= 24.0 {
                                 painter.text(
                                     block.center(),
                                     egui::Align2::CENTER_CENTER,
                                     format!("#{}", i + 1),
-                                    egui::FontId::monospace(10.5),
+                                    egui::FontId::monospace(10.0),
                                     text_main(),
                                 );
                             }
-                        }
-
-                        // Floating timestamp badge over hovered/dragged start or end handle
-                        if let Some((hx, ht, hcol)) = handle_badge {
-                            let label = ControlsPane::format_time(ht);
-                            let badge_x = hx.clamp(track_rect.left() + 24.0, track_rect.right() - 24.0);
-                            let badge_rect = Rect::from_center_size(
-                                Pos2::new(badge_x, tl_rect.top() - 4.0),
-                                Vec2::new(46.0, 16.0),
-                            );
-                            painter.rect_filled(badge_rect, CornerRadius::same(4), bg_dark());
-                            painter.rect_stroke(
-                                badge_rect,
-                                CornerRadius::same(4),
-                                Stroke::new(1.0, hcol),
-                                egui::StrokeKind::Inside,
-                            );
-                            painter.text(
-                                badge_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                label,
-                                egui::FontId::monospace(10.0),
-                                text_main(),
-                            );
-                        }
-
-                        // Paint live drag-create preview band
-                        if let Some(DragState::Create {
-                            anchor_time,
-                            current_time,
-                            moved: true,
-                            ..
-                        }) = self.dragging
-                        {
-                            let a = anchor_time.min(current_time);
-                            let b = anchor_time.max(current_time);
-                            let x0 = time_to_x(a);
-                            let x1 = time_to_x(b).max(x0 + 3.0);
-                            let preview = Rect::from_min_max(
-                                Pos2::new(x0, track_rect.top() + 1.0),
-                                Pos2::new(x1, track_rect.bottom() - 1.0),
-                            );
-                            let g = accent_green();
-                            painter.rect_filled(
-                                preview,
-                                CornerRadius::same(4),
-                                Color32::from_rgba_unmultiplied(g.r(), g.g(), g.b(), 110),
-                            );
-                            painter.rect_stroke(
-                                preview,
-                                CornerRadius::same(4),
-                                Stroke::new(1.5, g),
-                                egui::StrokeKind::Inside,
-                            );
                         }
 
                         // Paint playhead
@@ -2216,92 +2041,8 @@ impl SkipManager {
 
                         ui.add_space(4.0);
 
-                        // Action buttons: [ In, Out ], + Add range, Clear
+                        // Toolbar: + Add range | frame-step hint | Clear
                         ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(
-                                    dur > 0.0,
-                                    egui::Button::new(
-                                        RichText::new(format!("[ {}", lang.entry("In").label))
-                                            .size(11.0)
-                                            .color(accent_green())
-                                            .strong(),
-                                    )
-                                    .fill(bg_card()),
-                                )
-                                .on_hover_text(
-                                    lang.entry("Set start (defaults end to video end)").label,
-                                )
-                                .clicked()
-                            {
-                                let mut recapt = None;
-                                if let Some(idx) = self.pending_out_range.take() {
-                                    let (map, key) = self.current_map_and_key(path);
-                                    if let Some(list) = map.get_mut(&key)
-                                        && let Some(r) = list.get_mut(idx)
-                                    {
-                                        let a = pos.min(r.end);
-                                        let b = pos.max(r.end);
-                                        r.start = a;
-                                        r.end = b.max((a + 0.5).min(dur));
-                                        r.sig = None;
-                                        recapt = Some((r.start, r.end));
-                                        self.dirty = true;
-                                    }
-                                    self.sort_ranges(path);
-                                    if let Some((rs, re)) = recapt {
-                                        let (scope, bkey) = self.current_scope_and_key(path);
-                                        self.request_sig_capture(path, scope, &bkey, rs, re);
-                                        self.invalidate_detection();
-                                    }
-                                } else {
-                                    self.pending_in_range = self.add_range(path, pos, dur, dur);
-                                    self.pending_out_range = None;
-                                }
-                            }
-
-                            if ui
-                                .add_enabled(
-                                    dur > 0.0,
-                                    egui::Button::new(
-                                        RichText::new(format!("{} ]", lang.entry("Out").label))
-                                            .size(11.0)
-                                            .color(accent_orange())
-                                            .strong(),
-                                    )
-                                    .fill(bg_card()),
-                                )
-                                .on_hover_text(
-                                    lang.entry("Set end (defaults start to video start)").label,
-                                )
-                                .clicked()
-                            {
-                                let mut recapt = None;
-                                if let Some(idx) = self.pending_in_range.take() {
-                                    let (map, key) = self.current_map_and_key(path);
-                                    if let Some(list) = map.get_mut(&key)
-                                        && let Some(r) = list.get_mut(idx)
-                                    {
-                                        let a = r.start.min(pos);
-                                        let b = r.start.max(pos);
-                                        r.start = a;
-                                        r.end = b.max((a + 0.5).min(dur));
-                                        r.sig = None;
-                                        recapt = Some((r.start, r.end));
-                                        self.dirty = true;
-                                    }
-                                    self.sort_ranges(path);
-                                    if let Some((rs, re)) = recapt {
-                                        let (scope, bkey) = self.current_scope_and_key(path);
-                                        self.request_sig_capture(path, scope, &bkey, rs, re);
-                                        self.invalidate_detection();
-                                    }
-                                } else {
-                                    self.pending_out_range = self.add_range(path, 0.0, pos, dur);
-                                    self.pending_in_range = None;
-                                }
-                            }
-
                             if ui
                                 .add_enabled(
                                     dur > 0.0,
@@ -2314,14 +2055,22 @@ impl SkipManager {
                                     .fill(bg_card()),
                                 )
                                 .on_hover_text(
-                                    lang.entry("Add full-length range (drag handles to trim)").label,
+                                    lang.entry("Add a new range starting at the current frame")
+                                        .label,
                                 )
                                 .clicked()
                             {
-                                self.add_range(path, 0.0, dur, dur);
-                                self.pending_in_range = None;
-                                self.pending_out_range = None;
+                                let start_def = if pos + 1.0 < dur { pos } else { 0.0 };
+                                self.add_range(path, start_def, dur, dur);
                             }
+
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new("← / → : frame")
+                                    .size(10.0)
+                                    .color(text_muted())
+                                    .monospace(),
+                            );
 
                             if !active_ranges.is_empty() {
                                 ui.with_layout(
@@ -2337,8 +2086,7 @@ impl SkipManager {
                                         {
                                             let (map, key) = self.current_map_and_key(path);
                                             map.remove(&key);
-                                            self.pending_in_range = None;
-                                            self.pending_out_range = None;
+                                            self.selected_idx = None;
                                             self.invalidate_detection();
                                             self.dirty = true;
                                         }
@@ -2349,25 +2097,27 @@ impl SkipManager {
 
                         ui.add_space(4.0);
 
-                        // Compact scrollable range list with A/V fingerprint badge
+                        // Scrollable range list: each entry has [ In / Out ] buttons for the current frame
                         let mut remove_idx: Option<usize> = None;
+                        let mut set_start_idx: Option<usize> = None;
+                        let mut set_end_idx: Option<usize> = None;
                         let ranges_snapshot: Vec<SkipRange> = {
                             let (map, key) = self.current_map_and_key(path);
                             map.get(&key).cloned().unwrap_or_default()
                         };
-                        let det_snapshot = self.detected.get(&pk).cloned();
 
                         if ranges_snapshot.is_empty() {
                             ui.label(
                                 RichText::new(
-                                    lang.entry("Drag directly on the bar to select a range").label,
+                                    lang.entry("Click + Add range, then use In / Out on each entry")
+                                        .label,
                                 )
                                 .size(11.0)
                                 .color(text_muted()),
                             );
                         } else {
                             egui::ScrollArea::vertical()
-                                .max_height(88.0)
+                                .max_height(100.0)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
                                     for (i, r) in ranges_snapshot.iter().enumerate() {
@@ -2401,29 +2151,30 @@ impl SkipManager {
                                             .and_then(|m| m.get(&i).copied())
                                             .map(|(ds, len)| (ds, ds + len))
                                             .unwrap_or((r.start, r.end));
+                                        let is_sel = self.selected_idx == Some(i);
                                         ui.horizontal(|ui| {
                                             let (dot_r, _) = ui.allocate_exact_size(
                                                 Vec2::splat(9.0),
                                                 egui::Sense::hover(),
                                             );
                                             ui.painter().circle_filled(dot_r.center(), 4.0, col);
-                                            ui.label(
-                                                RichText::new(format!("#{}", i + 1))
+                                            if ui
+                                                .selectable_label(
+                                                    is_sel,
+                                                    RichText::new(format!(
+                                                        "#{}  {} → {}",
+                                                        i + 1,
+                                                        ControlsPane::format_time(disp_start),
+                                                        ControlsPane::format_time(disp_end)
+                                                    ))
                                                     .size(11.0)
-                                                    .color(col)
-                                                    .monospace()
-                                                    .strong(),
-                                            );
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "{} → {}",
-                                                    ControlsPane::format_time(disp_start),
-                                                    ControlsPane::format_time(disp_end)
-                                                ))
-                                                .size(11.0)
-                                                .color(text_main())
-                                                .monospace(),
-                                            );
+                                                    .color(if is_sel { col } else { text_main() })
+                                                    .monospace(),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.selected_idx = Some(i);
+                                            }
                                             ui.label(
                                                 RichText::new(format!(
                                                     "({})",
@@ -2467,14 +2218,115 @@ impl SkipManager {
                                                         )
                                                         .clicked()
                                                     {
+                                                        self.selected_idx = Some(i);
                                                         let _ = mpv.set_property("time-pos", disp_start);
                                                         seek_preview = Some(disp_start);
+                                                    }
+                                                    if ui
+                                                        .add_enabled(
+                                                            dur > 0.0,
+                                                            egui::Button::new(
+                                                                RichText::new(format!(
+                                                                    "{} ]",
+                                                                    lang.entry("Out").label
+                                                                ))
+                                                                .size(10.0)
+                                                                .color(accent_orange())
+                                                                .strong(),
+                                                            )
+                                                            .fill(bg_card()),
+                                                        )
+                                                        .on_hover_text(
+                                                            lang.entry("Set end to current frame")
+                                                                .label,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        set_end_idx = Some(i);
+                                                    }
+                                                    if ui
+                                                        .add_enabled(
+                                                            dur > 0.0,
+                                                            egui::Button::new(
+                                                                RichText::new(format!(
+                                                                    "[ {}",
+                                                                    lang.entry("In").label
+                                                                ))
+                                                                .size(10.0)
+                                                                .color(accent_green())
+                                                                .strong(),
+                                                            )
+                                                            .fill(bg_card()),
+                                                        )
+                                                        .on_hover_text(
+                                                            lang.entry("Set start to current frame")
+                                                                .label,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        set_start_idx = Some(i);
                                                     }
                                                 },
                                             );
                                         });
                                     }
                                 });
+                        }
+
+                        if let Some(si) = set_start_idx {
+                            let mut recapt = None;
+                            {
+                                let (map, key) = self.current_map_and_key(path);
+                                if let Some(list) = map.get_mut(&key)
+                                    && let Some(r) = list.get_mut(si)
+                                {
+                                    r.start = pos.clamp(0.0, dur);
+                                    if r.end <= r.start + 0.5 {
+                                        r.end = (r.start + 0.5).min(dur);
+                                        if r.end <= r.start + 0.5 {
+                                            r.start = (r.end - 0.5).max(0.0);
+                                        }
+                                    }
+                                    r.sig = None;
+                                    recapt = Some((r.start, r.end));
+                                }
+                            }
+                            if let Some((rs, re)) = recapt {
+                                self.selected_idx = Some(si);
+                                self.sort_ranges(path);
+                                let (scope, bkey) = self.current_scope_and_key(path);
+                                self.request_sig_capture(path, scope, &bkey, rs, re, true);
+                                self.invalidate_detection();
+                                self.dirty = true;
+                            }
+                        }
+
+                        if let Some(ei) = set_end_idx {
+                            let mut recapt = None;
+                            {
+                                let (map, key) = self.current_map_and_key(path);
+                                if let Some(list) = map.get_mut(&key)
+                                    && let Some(r) = list.get_mut(ei)
+                                {
+                                    r.end = pos.clamp(0.0, dur);
+                                    if r.end <= r.start + 0.5 {
+                                        r.start = (r.end - 0.5).max(0.0);
+                                        if r.end <= r.start + 0.5 {
+                                            r.end = (r.start + 0.5).min(dur);
+                                        }
+                                    }
+                                    r.sig = None;
+                                    recapt = Some((r.start, r.end));
+                                }
+                            }
+                            if let Some((rs, re)) = recapt {
+                                self.selected_idx = Some(ei);
+                                self.sort_ranges(path);
+                                let (scope, bkey) = self.current_scope_and_key(path);
+                                self.request_sig_capture(path, scope, &bkey, rs, re, false);
+                                self.invalidate_detection();
+                                self.dirty = true;
+                            }
                         }
 
                         if let Some(rm) = remove_idx {
@@ -2486,8 +2338,13 @@ impl SkipManager {
                                 if list.is_empty() {
                                     map.remove(&key);
                                 }
-                                self.pending_in_range = None;
-                                self.pending_out_range = None;
+                                if self.selected_idx == Some(rm) {
+                                    self.selected_idx = None;
+                                } else if let Some(sel) = self.selected_idx
+                                    && sel > rm
+                                {
+                                    self.selected_idx = Some(sel - 1);
+                                }
                                 self.invalidate_detection();
                                 self.dirty = true;
                             }
@@ -2495,7 +2352,7 @@ impl SkipManager {
                     });
             });
 
-        if self.dirty && self.dragging.is_none() {
+        if self.dirty {
             self.save();
         }
 

@@ -132,14 +132,16 @@ In = In
 Out = Out
 Add range = Add range
 Clear = Clear
-Drag directly on the bar to select a range = Drag directly on the bar to select a range
+Click + Add range, then use In / Out on each entry = Click + Add range, then use In / Out on each entry
 Return to playback position = Return to playback position
 Set start (defaults end to video end) = Set start (defaults end to video end)
 Set end (defaults start to video start) = Set end (defaults start to video start)
-Add full-length range (drag handles to trim) = Add full-length range (drag handles to trim)
+Add a new range starting at the current frame = Add a new range starting at the current frame
 Jump to start = Jump to start
 Audio/video signature ready = Audio/video signature ready
 Analyzing audio & image every 5s = Analyzing audio & image every 5s
+Set start to current frame = Set start to current frame
+Set end to current frame = Set end to current frame
 
 # Help Tabs & Documentation
 Shortcuts = Shortcuts

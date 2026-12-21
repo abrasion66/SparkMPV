@@ -1012,6 +1012,23 @@ impl SparkPlayerApp {
                     .close(current_path.as_deref(), &self.mpv, &mut self.player.is_paused);
                 return;
             }
+            if self.current_media_path().is_some() {
+                let (step_back, step_fwd) = ui.input_mut(|i| {
+                    (
+                        i.consume_key(egui::Modifiers::NONE, Key::ArrowLeft),
+                        i.consume_key(egui::Modifiers::NONE, Key::ArrowRight),
+                    )
+                });
+                if step_back {
+                    let _ = self.mpv.command("frame-back-step", &[]);
+                    self.player.is_paused = true;
+                    ui.ctx().request_repaint();
+                } else if step_fwd {
+                    let _ = self.mpv.command("frame-step", &[]);
+                    self.player.is_paused = true;
+                    ui.ctx().request_repaint();
+                }
+            }
         }
 
         self.fs_overlay.handle_keyboard(ui);
