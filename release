@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+if [[ ! -f "Cargo.toml" || ! -f "PKGBUILD" ]]; then
+  echo "Error: run ./release from the root of the SparkMPV repository." >&2
+  exit 1
+fi
+
+if [[ "$(id -u)" -eq 0 ]]; then
+  echo "Error: do not run ./release as root (makepkg refuses root)." >&2
+  exit 1
+fi
+
+command -v cargo >/dev/null || { echo "Error: cargo not found." >&2; exit 1; }
+command -v makepkg >/dev/null || { echo "Error: makepkg not found (Arch Linux required for .pkg.tar.zst)." >&2; exit 1; }
+
+VER="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+PKGVER="$(sed -n 's/^pkgver=\(.*\)/\1/p' PKGBUILD | head -n1)"
+if [[ -z "$VER" ]]; then
+  echo "Error: could not read version from Cargo.toml." >&2
+  exit 1
+fi
+if [[ -n "$PKGVER" && "$PKGVER" != "${VER//-/_}" ]]; then
+  echo "Warning: PKGBUILD pkgver ($PKGVER) differs from Cargo.toml version ($VER)." >&2
+fi
+
+OUT_DIR="$SCRIPT_DIR/dist"
+BUILDDIR="$(mktemp -d)"
+trap 'rm -rf "$BUILDDIR"' EXIT
+
+rm -rf "$OUT_DIR"
+mkdir -p "$OUT_DIR" "$BUILDDIR/generic" "$BUILDDIR/v3"
+
+echo "==> [1/4] Generic raw binary (v$VER)"
+env -u RUSTFLAGS cargo build --release
+cp "target/release/sparkmpv" "$OUT_DIR/sparkmpv-${VER}-linux-x86_64"
+chmod 755 "$OUT_DIR/sparkmpv-${VER}-linux-x86_64"
+
+echo "==> [2/4] x86-64-v3 raw binary (v$VER)"
+env RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release --locked
+cp "target/release/sparkmpv" "$OUT_DIR/sparkmpv-${VER}-linux-x86_64-v3"
+chmod 755 "$OUT_DIR/sparkmpv-${VER}-linux-x86_64-v3"
+
+echo "==> [3/4] Generic Arch Linux package (v$VER)"
+env -u SPARK_V3 -u RUSTFLAGS BUILDDIR="$BUILDDIR/generic" PKGDEST="$OUT_DIR" makepkg -fc
+
+echo "==> [4/4] x86-64-v3 Arch Linux package (v$VER)"
+env -u RUSTFLAGS SPARK_V3=1 BUILDDIR="$BUILDDIR/v3" PKGDEST="$OUT_DIR" makepkg -fc
+
+echo ""
+echo "==> Done! Generated artifacts in $OUT_DIR:"
+ls -lh "$OUT_DIR"
