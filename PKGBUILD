@@ -1,7 +1,7 @@
 # Maintainer: abrasion66
 _variant=${SPARK_V3:+-v3}
 pkgname=sparkmpv${_variant}
-pkgver=0.2.0_alpha
+pkgver=0.5.0
 pkgrel=1
 pkgdesc="Fast, lightweight, keyboard-driven media player for Linux built with Rust, egui, and libmpv"
 arch=('x86_64')
@@ -11,7 +11,7 @@ depends=('mpv' 'libgl' 'libxkbcommon')
 optdepends=(
     'pipewire-pulse: real-time audio VU meter capture'
     'pulseaudio-utils: alternative audio VU meter capture'
-    'ffmpeg: embedded album art extraction for spinning CD view'
+    'ffmpeg: automatic skip A/V fingerprinting and embedded album art extraction'
 )
 makedepends=('cargo')
 if [ -n "$_variant" ]; then
