@@ -99,6 +99,7 @@ pub struct SparkPlayerApp {
     pl_overlay: PlaylistOverlay,
     active_pane: ActivePane,
     pending_seek: Option<f64>,
+    pending_start_reset: Option<(PathBuf, std::time::Instant)>,
     last_saved_pos: f64,
     osd: Option<OsdMessage>,
     seek_dir: i8,
@@ -124,6 +125,7 @@ impl SparkPlayerApp {
             init.set_property("vo", "libmpv")?;
             init.set_property("hwdec", "auto-copy")?;
             init.set_property("keep-open", "yes")?;
+            init.set_property("hr-seek", "yes")?;
             Ok(())
         })
         .expect("Failed to initialize libmpv");
@@ -172,6 +174,7 @@ impl SparkPlayerApp {
             pl_overlay,
             active_pane: initial_active_pane,
             pending_seek: None,
+            pending_start_reset: None,
             last_saved_pos: -1.0,
             osd: None,
             seek_dir: 0,
@@ -194,17 +197,43 @@ impl SparkPlayerApp {
             if cli.single_file_direct() {
                 let path = &cli.files[0];
                 app.playlist.current_index = None;
+                let resume_pos = app
+                    .config
+                    .get_timestamp(path)
+                    .filter(|t| t.pos > 1.0)
+                    .map(|t| t.pos);
+                let own_dur = app
+                    .config
+                    .get_timestamp(path)
+                    .map(|t| t.duration)
+                    .filter(|&d| d > 0.5);
+                let start_check = resume_pos.unwrap_or(0.0);
+                if let Some(skip_to) =
+                    app.skip.peek_autoskip(path, start_check, own_dur.unwrap_or(f64::INFINITY))
+                {
+                    let _ = app.mpv.set_property("start", format!("{skip_to:.3}"));
+                    app.pending_start_reset = Some((
+                        detect::resolve_real_path(path),
+                        std::time::Instant::now(),
+                    ));
+                    app.pending_seek = None;
+                    app.last_saved_pos = skip_to;
+                    app.show_osd(
+                        format!("⏭ {}", app.lang.entry("Skip").label),
+                        None,
+                        accent_orange(),
+                    );
+                } else {
+                    let _ = app.mpv.set_property("start", "none");
+                    app.pending_start_reset = None;
+                    app.pending_seek = resume_pos;
+                    app.last_saved_pos = -1.0;
+                }
                 let _ = app
                     .mpv
                     .command("loadfile", &[&path.to_string_lossy(), "replace"]);
                 let _ = app.mpv.set_property("pause", false);
                 app.player.is_paused = false;
-                app.pending_seek = app
-                    .config
-                    .get_timestamp(path)
-                    .filter(|t| t.pos > 1.0)
-                    .map(|t| t.pos);
-                app.last_saved_pos = -1.0;
             } else {
                 let start_idx = if cli.append {
                     let first_new = app.playlist.items.len();
@@ -498,6 +527,15 @@ impl SparkPlayerApp {
             }
         };
         if let Some(path) = active_path {
+            let eof = self
+                .mpv
+                .get_property::<bool>("eof-reached")
+                .unwrap_or(false);
+            if eof {
+                self.config.clear_timestamp(&path);
+                self.last_saved_pos = -1.0;
+                return;
+            }
             let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
             let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
             if dur > 0.0 && pos > 1.0 {
@@ -508,7 +546,13 @@ impl SparkPlayerApp {
     }
 
     fn play_index(&mut self, idx: usize) {
-        self.save_current_timestamp();
+        self.play_index_impl(idx, true);
+    }
+
+    fn play_index_impl(&mut self, idx: usize, save_prev: bool) {
+        if save_prev {
+            self.save_current_timestamp();
+        }
         if let Some(path) = self.playlist.items.get(idx).cloned() {
             self.playlist.current_index = Some(idx);
             self.playlist.selected_idx = idx;
@@ -516,18 +560,58 @@ impl SparkPlayerApp {
             self.playlist.next_shuffle_idx = None;
             self.playlist.ensure_next_shuffle();
             self.config.save_playlist(&self.playlist.items, idx);
+            self.skip.reset_skip_guard();
+            self.skip.cancel_scan();
+            let resume_pos = self
+                .config
+                .get_timestamp(&path)
+                .filter(|t| t.pos > 1.0)
+                .map(|t| t.pos);
+            let own_dur = self
+                .config
+                .get_timestamp(&path)
+                .map(|t| t.duration)
+                .filter(|&d| d > 0.5);
+            let start_check = resume_pos.unwrap_or(0.0);
+            if let Some(skip_to) =
+                self.skip.peek_autoskip(&path, start_check, own_dur.unwrap_or(f64::INFINITY))
+            {
+                if let Some(real_dur) = own_dur
+                    && skip_to >= real_dur - 0.1
+                {
+                    let _ = self.mpv.set_property("start", "none");
+                    self.pending_start_reset = None;
+                    self.config.clear_timestamp(&path);
+                    if let Some(next_idx) = self.playlist.pick_next_index(idx) {
+                        self.play_index_impl(next_idx, false);
+                    } else {
+                        self.stop_playback();
+                    }
+                    return;
+                }
+                let _ = self.mpv.set_property("start", format!("{skip_to:.3}"));
+                self.pending_start_reset = Some((
+                    detect::resolve_real_path(&path),
+                    std::time::Instant::now(),
+                ));
+                self.pending_seek = None;
+                self.last_saved_pos = skip_to;
+                self.show_osd(
+                    format!("⏭ {}", self.lang.entry("Skip").label),
+                    None,
+                    accent_orange(),
+                );
+            } else {
+                let _ = self.mpv.set_property("start", "none");
+                self.pending_start_reset = None;
+                self.pending_seek = resume_pos;
+                self.last_saved_pos = -1.0;
+            }
             let _ = self
                 .mpv
                 .command("loadfile", &[&path.to_string_lossy(), "replace"]);
             let _ = self.mpv.set_property("pause", false);
             self.player.is_paused = false;
-            self.pending_seek = self
-                .config
-                .get_timestamp(&path)
-                .filter(|t| t.pos > 1.0)
-                .map(|t| t.pos);
-            self.last_saved_pos = -1.0;
-            self.skip.reset_skip_guard();
         }
     }
 
@@ -544,11 +628,26 @@ impl SparkPlayerApp {
     }
 
     fn stop_playback(&mut self) {
-        self.save_current_timestamp();
+        let stop_path = self
+            .current_media_path()
+            .or_else(|| self.playlist.items.get(self.playlist.selected_idx).cloned());
+        if let Some(path) = stop_path {
+            self.config.clear_timestamp(&path);
+            let real = detect::resolve_real_path(&path);
+            if real != path {
+                self.config.clear_timestamp(&real);
+            }
+        }
         let _ = self.mpv.command("stop", &[]);
+        let _ = self.mpv.set_property("start", "none");
+        let _ = self.mpv.set_property("pause", false);
+        self.pending_start_reset = None;
+        self.skip.cancel_scan();
+        self.skip.reset_skip_guard();
         self.playlist.current_index = None;
         self.player.is_paused = false;
         self.pending_seek = None;
+        self.last_saved_pos = -1.0;
     }
 
     fn handle_control_action(&mut self, action: ControlAction) {
@@ -641,6 +740,55 @@ impl SparkPlayerApp {
             .or_else(|| self.playlist.items.get(self.playlist.selected_idx).cloned())
     }
 
+    fn seek_exact(&self, target: f64) {
+        let t = target.max(0.0);
+        if self.mpv.set_property("time-pos", t).is_err() {
+            let arg = format!("{t:.3}");
+            let _ = self.mpv.command("seek", &[arg.as_str(), "absolute+exact"]);
+        }
+    }
+
+    fn skip_preview_duration(
+        &self,
+        path: Option<&std::path::Path>,
+        skip_ranges: &[(f64, f64)],
+    ) -> f64 {
+        if skip_ranges.is_empty() {
+            return 0.0;
+        }
+        let Some(p) = path else {
+            return 0.0;
+        };
+        if let Some(ts) = self.config.get_timestamp(p)
+            && ts.duration > 0.5
+        {
+            return ts.duration;
+        }
+        let ref_dur = self.skip.reference_duration(Some(p));
+        if ref_dur > 0.5 {
+            return ref_dur;
+        }
+        let target_stem = Self::extract_series_stem(p);
+        if !target_stem.is_empty() {
+            let mut best = 0.0_f64;
+            for (k, ts) in &self.config.timestamps {
+                if ts.duration > best {
+                    let cand_stem = Self::extract_series_stem(std::path::Path::new(k));
+                    if !cand_stem.is_empty() && Self::is_similar_title(&target_stem, &cand_stem) {
+                        best = ts.duration;
+                    }
+                }
+            }
+            if best > 0.5 {
+                return best;
+            }
+        }
+        skip_ranges
+            .iter()
+            .map(|(_, e)| *e)
+            .fold(0.0_f64, f64::max)
+    }
+
     fn handle_menu_action(&mut self, ctx: &egui::Context, menu_action: MenuAction) {
         match menu_action {
             MenuAction::Quit => {
@@ -672,40 +820,72 @@ impl SparkPlayerApp {
     }
 
     fn sync_playback_state(&mut self) {
+        let cur_bg_path = self.current_media_path();
+        let raw_mpv_path = self.mpv.get_property::<String>("path").unwrap_or_default();
+        let switching_file = self.pending_start_reset.as_ref().is_some_and(|(tp, t)| {
+            let matches = !raw_mpv_path.is_empty()
+                && detect::resolve_real_path(std::path::Path::new(&raw_mpv_path)) == *tp;
+            !matches && t.elapsed().as_millis() < 1500
+        });
+        let cur_bg_dur = if switching_file {
+            0.0
+        } else {
+            self.mpv.get_property::<f64>("duration").unwrap_or(0.0)
+        };
+        self.skip.sync_background(cur_bg_path.as_deref(), cur_bg_dur);
+
+        if let Some((ref target_path, set_at)) = self.pending_start_reset {
+            let raw = self.mpv.get_property::<String>("path").unwrap_or_default();
+            let path_matches =
+                !raw.is_empty() && detect::resolve_real_path(std::path::Path::new(&raw)) == *target_path;
+            let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
+            if !path_matches && set_at.elapsed().as_millis() < 1500 {
+                return;
+            }
+            if path_matches && dur > 0.0 && set_at.elapsed().as_millis() >= 500 {
+                let _ = self.mpv.set_property("start", "none");
+                self.pending_start_reset = None;
+            } else if set_at.elapsed().as_millis() >= 1500 {
+                let _ = self.mpv.set_property("start", "none");
+                self.pending_start_reset = None;
+            }
+        }
         if let Some(seek_target) = self.pending_seek {
             let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
             let cur_pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
             let seeking = self.mpv.get_property::<bool>("seeking").unwrap_or(false);
-            if dur > 0.0 && !seeking && cur_pos < 1.5 {
-                let effective_target = if let Some(path) = self.current_media_path()
-                    && let Some(skip_to) = self.skip.check_autoskip(&path, seek_target, dur)
-                {
-                    if skip_to >= dur - 0.1 {
-                        self.pending_seek = None;
-                        self.config.update_timestamp(&path, dur, dur);
-                        if let Some(idx) = self.playlist.current_index
-                            && let Some(next_idx) = self.playlist.pick_next_index(idx)
-                        {
-                            self.play_index(next_idx);
-                        } else {
-                            self.stop_playback();
+            if dur > 0.0 && !seeking {
+                if cur_pos < 1.5 {
+                    let effective_target = if let Some(path) = self.current_media_path()
+                        && let Some(skip_to) = self.skip.check_autoskip(&path, seek_target, dur)
+                    {
+                        if skip_to >= dur - 0.1 {
+                            self.pending_seek = None;
+                            self.config.clear_timestamp(&path);
+                            if let Some(idx) = self.playlist.current_index
+                                && let Some(next_idx) = self.playlist.pick_next_index(idx)
+                            {
+                                self.play_index_impl(next_idx, false);
+                            } else {
+                                self.stop_playback();
+                            }
+                            return;
                         }
-                        return;
-                    }
-                    self.show_osd(
-                        format!("⏭ {}", self.lang.entry("Skip").label),
-                        None,
-                        accent_orange(),
-                    );
-                    skip_to
-                } else {
-                    seek_target
-                };
-                let _ = self
-                    .mpv
-                    .command("seek", &[&effective_target.to_string(), "absolute+exact"]);
+                        self.show_osd(
+                            format!("⏭ {}", self.lang.entry("Skip").label),
+                            None,
+                            accent_orange(),
+                        );
+                        skip_to
+                    } else {
+                        seek_target
+                    };
+                    self.seek_exact(effective_target);
+                    self.mpris
+                        .notify_seeked((effective_target.max(0.0) * 1_000_000.0) as i64);
+                    self.last_saved_pos = effective_target;
+                }
                 self.pending_seek = None;
-                self.last_saved_pos = effective_target;
                 return;
             }
         }
@@ -717,38 +897,39 @@ impl SparkPlayerApp {
                 .unwrap_or(false);
             if eof {
                 if let Some(path) = self.playlist.items.get(idx).cloned() {
-                    let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
-                    self.config.update_timestamp(&path, dur, dur);
+                    self.config.clear_timestamp(&path);
                 }
                 if let Some(next_idx) = self.playlist.pick_next_index(idx) {
-                    self.play_index(next_idx);
+                    self.play_index_impl(next_idx, false);
                 } else {
                     self.stop_playback();
                 }
                 return;
             }
 
-            if !self.player.is_paused {
+            let mpv_paused = self
+                .mpv
+                .get_property::<bool>("pause")
+                .unwrap_or(self.player.is_paused);
+            if !mpv_paused {
                 let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
                 let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
-                let seeking = self.mpv.get_property::<bool>("seeking").unwrap_or(false);
                 if let Some(path) = self.playlist.items.get(idx).cloned() {
                     if self.pending_seek.is_none()
-                        && !seeking
                         && let Some(target) = self.skip.check_autoskip(&path, pos, dur)
                     {
                         if target >= dur - 0.1 {
-                            self.config.update_timestamp(&path, dur, dur);
+                            self.config.clear_timestamp(&path);
                             if let Some(next_idx) = self.playlist.pick_next_index(idx) {
-                                self.play_index(next_idx);
+                                self.play_index_impl(next_idx, false);
                             } else {
                                 self.stop_playback();
                             }
                             return;
                         }
-                        let _ = self
-                            .mpv
-                            .command("seek", &[&target.to_string(), "absolute+exact"]);
+                        self.seek_exact(target);
+                        self.mpris
+                            .notify_seeked((target.max(0.0) * 1_000_000.0) as i64);
                         self.show_osd(
                             format!("⏭ {}", self.lang.entry("Skip").label),
                             None,
@@ -772,31 +953,28 @@ impl SparkPlayerApp {
                     .get_property::<bool>("eof-reached")
                     .unwrap_or(false);
                 if eof {
-                    let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
-                    if dur > 0.0 {
-                        self.config.update_timestamp(&path, dur, dur);
-                    }
+                    self.config.clear_timestamp(&path);
                     self.stop_playback();
                     return;
                 }
-                if !self.player.is_paused {
+                let mpv_paused = self
+                    .mpv
+                    .get_property::<bool>("pause")
+                    .unwrap_or(self.player.is_paused);
+                if !mpv_paused {
                     let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
                     let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
-                    let seeking = self.mpv.get_property::<bool>("seeking").unwrap_or(false);
                     if self.pending_seek.is_none()
-                        && !seeking
                         && let Some(target) = self.skip.check_autoskip(&path, pos, dur)
                     {
                         if target >= dur - 0.1 {
-                            if dur > 0.0 {
-                                self.config.update_timestamp(&path, dur, dur);
-                            }
+                            self.config.clear_timestamp(&path);
                             self.stop_playback();
                             return;
                         }
-                        let _ = self
-                            .mpv
-                            .command("seek", &[&target.to_string(), "absolute+exact"]);
+                        self.seek_exact(target);
+                        self.mpris
+                            .notify_seeked((target.max(0.0) * 1_000_000.0) as i64);
                         self.show_osd(
                             format!("⏭ {}", self.lang.entry("Skip").label),
                             None,
@@ -1490,6 +1668,7 @@ impl SparkPlayerApp {
         let current_path = self.current_media_path();
         let preview_path = self.bar_preview_path();
         let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());
+        let skip_preview_dur = self.skip_preview_duration(preview_path.as_deref(), &skip_ranges);
         let mut bar_outcome: Option<fullscreen_control::UnifiedBarOutcome> = None;
 
         // Unified control bar docked at the bottom in Classic windowed mode
@@ -1516,6 +1695,7 @@ impl SparkPlayerApp {
                     &skip_ranges,
                     self.skip.active,
                     self.skip.open,
+                    skip_preview_dur,
                     &self.lang,
                 ));
             });
@@ -1771,6 +1951,7 @@ impl eframe::App for SparkPlayerApp {
         if self.fullscreen.mode != ViewMode::Normal {
             let preview_path = self.bar_preview_path();
             let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());
+            let skip_preview_dur = self.skip_preview_duration(preview_path.as_deref(), &skip_ranges);
             let mut fs_menu_action: Option<MenuAction> = None;
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(0.0))
@@ -1839,6 +2020,7 @@ impl eframe::App for SparkPlayerApp {
                         &skip_ranges,
                         self.skip.active,
                         self.skip.open,
+                        skip_preview_dur,
                         &self.lang,
                     );
 
@@ -2070,6 +2252,7 @@ impl eframe::App for SparkPlayerApp {
 
                             let preview_path = self.bar_preview_path();
                             let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());
+                            let skip_preview_dur = self.skip_preview_duration(preview_path.as_deref(), &skip_ranges);
                             if let Some(act) = self.controls.ui(
                                 ui,
                                 &self.mpv,
@@ -2078,6 +2261,7 @@ impl eframe::App for SparkPlayerApp {
                                 preview_ts,
                                 &skip_ranges,
                                 self.skip.active,
+                                skip_preview_dur,
                             ) {
                                 self.handle_control_action(act);
                             }

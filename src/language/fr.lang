@@ -138,6 +138,8 @@ Set start (defaults end to video end) = Définir le début (fin = fin de la vid�
 Set end (defaults start to video start) = Définir la fin (début = 00:00 par défaut)
 Add full-length range (drag handles to trim) = Ajouter une plage complète (glisse les poignées pour ajuster)
 Jump to start = Aller au début
+Audio/video signature ready = Signature audio/vidéo prête
+Analyzing audio & image every 5s = Analyse son & image toutes les 5 s
 
 # Onglets d'aide et documentation
 Shortcuts = Raccourcis

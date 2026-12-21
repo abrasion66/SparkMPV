@@ -138,6 +138,8 @@ Set start (defaults end to video end) = Set start (defaults end to video end)
 Set end (defaults start to video start) = Set end (defaults start to video start)
 Add full-length range (drag handles to trim) = Add full-length range (drag handles to trim)
 Jump to start = Jump to start
+Audio/video signature ready = Audio/video signature ready
+Analyzing audio & image every 5s = Analyzing audio & image every 5s
 
 # Help Tabs & Documentation
 Shortcuts = Shortcuts

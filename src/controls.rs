@@ -195,10 +195,11 @@ impl ControlsPane {
         dur: f64,
         is_playing: bool,
     ) -> Option<f64> {
-        Self::draw_progress_bar_with_skips(ui, width, pos, dur, is_playing, &[], false)
+        Self::draw_progress_bar_with_skips(ui, width, pos, dur, is_playing, &[], false, 0.0)
     }
 
     /// Barre de progression visuelle affichant également les plages Skip éventuelles.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_progress_bar_with_skips(
         ui: &mut egui::Ui,
         width: f32,
@@ -207,6 +208,7 @@ impl ControlsPane {
         is_playing: bool,
         skip_ranges: &[(f64, f64)],
         skip_active: bool,
+        skip_dur: f64,
     ) -> Option<f64> {
         let height = 18.0;
         let sense = if is_playing && dur > 0.0 {
@@ -251,14 +253,15 @@ impl ControlsPane {
             painter.rect_filled(fill_rect, CornerRadius::same(3), fill_col);
         }
 
-        // Bandes visuelles pour les plages Skip
-        if dur > 0.0 && !skip_ranges.is_empty() {
+        // Bandes visuelles pour les plages Skip (y compris si la vidéo n'a pas encore de timestamp)
+        let band_dur = if dur > 0.0 { dur } else { skip_dur };
+        if band_dur > 0.0 && !skip_ranges.is_empty() {
             let oc = crate::accent_orange();
             let alpha = if skip_active { 190 } else { 95 };
             let band_col = Color32::from_rgba_unmultiplied(oc.r(), oc.g(), oc.b(), alpha);
             for &(s, e) in skip_ranges {
-                let r0 = (s / dur).clamp(0.0, 1.0) as f32;
-                let r1 = (e / dur).clamp(0.0, 1.0) as f32;
+                let r0 = (s / band_dur).clamp(0.0, 1.0) as f32;
+                let r1 = (e / band_dur).clamp(0.0, 1.0) as f32;
                 if r1 > r0 {
                     let x0 = track_rect.left() + track_rect.width() * r0;
                     let x1 = (track_rect.left() + track_rect.width() * r1).max(x0 + 3.0);
@@ -375,6 +378,7 @@ impl ControlsPane {
         preview_ts: Option<SavedTimestamp>,
         skip_ranges: &[(f64, f64)],
         skip_active: bool,
+        skip_dur: f64,
     ) -> Option<ControlAction> {
         let mut action = None;
         let btn_bg = bg_dark();
@@ -421,6 +425,7 @@ impl ControlsPane {
                             is_playing,
                             skip_ranges,
                             skip_active,
+                            skip_dur,
                         ) {
                             let _ = mpv.set_property("time-pos", new_pos);
                         }

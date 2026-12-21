@@ -154,6 +154,7 @@ impl FullscreenControls {
         skip_ranges: &[(f64, f64)],
         skip_active: bool,
         skip_open: bool,
+        skip_preview_dur: f64,
         lang: &LangManager,
     ) -> UnifiedBarOutcome {
         let mut outcome = UnifiedBarOutcome {
@@ -197,6 +198,7 @@ impl FullscreenControls {
                     is_playing,
                     skip_ranges,
                     skip_active,
+                    skip_preview_dur,
                 ) {
                     let _ = mpv.set_property("time-pos", new_pos);
                     outcome.seeked_to = Some(new_pos);
@@ -605,6 +607,7 @@ impl FullscreenControls {
         skip_ranges: &[(f64, f64)],
         skip_active: bool,
         skip_open: bool,
+        skip_preview_dur: f64,
         lang: &LangManager,
     ) -> UnifiedBarOutcome {
         let bar_height = 74.0;
@@ -702,6 +705,7 @@ impl FullscreenControls {
                             skip_ranges,
                             skip_active,
                             skip_open,
+                            skip_preview_dur,
                             lang,
                         );
                     });

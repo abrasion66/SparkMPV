@@ -138,6 +138,8 @@ Set start (defaults end to video end) = Start setzen (Ende = Videoende als Stand
 Set end (defaults start to video start) = Ende setzen (Start = 00:00 als Standard)
 Add full-length range (drag handles to trim) = Vollen Bereich hinzufügen (Griffe ziehen)
 Jump to start = Zum Start springen
+Audio/video signature ready = Audio-/Videosignatur bereit
+Analyzing audio & image every 5s = Audio & Bild werden alle 5 s analysiert
 
 # Hilfe-Reiter und Dokumentation
 Shortcuts = Tastenkürzel
