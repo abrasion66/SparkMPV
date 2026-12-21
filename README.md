@@ -12,37 +12,45 @@
 
 <div align="center">
 
-<a href="assets/screenshots/Tiles_View.png">
-  <img src="assets/screenshots/Tiles_View.png" alt="SparkMPV - 2x2 Tiles View" width="100%">
-</a>
-
-<br/>
-
+<!-- Grande image principale encadrée par les deux flèches -->
 <table>
   <tr>
     <td align="center" valign="middle" width="40">
       <a href="#-screenshots" title="Previous"><h2>◀</h2></a>
     </td>
-    <td align="center" width="28%">
+    <td align="center">
       <a href="assets/screenshots/Tiles_View.png">
-        <img src="assets/screenshots/Tiles_View.png" alt="2x2 Tiles View" width="210"><br/>
-        <sub><b>2×2 Tiles View</b></sub>
-      </a>
-    </td>
-    <td align="center" width="28%">
-      <a href="assets/screenshots/Classic_MPC_view.png">
-        <img src="assets/screenshots/Classic_MPC_view.png" alt="Classic MPC View" width="210"><br/>
-        <sub><b>Classic MPC View</b></sub>
-      </a>
-    </td>
-    <td align="center" width="28%">
-      <a href="assets/screenshots/Tracker_render.png">
-        <img src="assets/screenshots/Tracker_render.png" alt="Tracker Visualizer" width="210"><br/>
-        <sub><b>Tracker & Star Tunnel</b></sub>
+        <img src="assets/screenshots/Tiles_View.png" alt="SparkMPV - 2x2 Tiles View" width="100%">
       </a>
     </td>
     <td align="center" valign="middle" width="40">
       <a href="assets/screenshots/" title="Browse all screenshots"><h2>▶</h2></a>
+    </td>
+  </tr>
+</table>
+
+<br/>
+
+<!-- Petites vignettes libres en dessous -->
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="assets/screenshots/Tiles_View.png">
+        <img src="assets/screenshots/Tiles_View.png" alt="2x2 Tiles View" width="220"><br/>
+        <sub><b>2×2 Tiles View</b></sub>
+      </a>
+    </td>
+    <td align="center" width="33%">
+      <a href="assets/screenshots/Classic_MPC_view.png">
+        <img src="assets/screenshots/Classic_MPC_view.png" alt="Classic MPC View" width="220"><br/>
+        <sub><b>Classic MPC View</b></sub>
+      </a>
+    </td>
+    <td align="center" width="33%">
+      <a href="assets/screenshots/Tracker_render.png">
+        <img src="assets/screenshots/Tracker_render.png" alt="Tracker Visualizer" width="220"><br/>
+        <sub><b>Tracker & Star Tunnel</b></sub>
+      </a>
     </td>
   </tr>
 </table>
