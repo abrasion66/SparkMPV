@@ -202,3 +202,17 @@ Within 5 minutes of quitting, the analog clock turns red and the digital clock s
 Automatic sleep/screensaver inhibitor during playback = Automatic sleep/screensaver inhibitor during playback
 Single-instance warning (Open anyway / Cancel) = Single-instance warning (Open anyway / Cancel)
 Background playlist advance, Skip jumps, and Auto-quit = Background playlist advance, Skip jumps, and Auto-quit
+
+# Skip OSD Labels
+Credits skipped = Credits skipped
+Opening skipped = Opening skipped
+Ending skipped = Ending skipped
+Interlude skipped = Interlude skipped
+Credits = Credits
+Opening = Opening
+Ending = Ending
+Interlude = Interlude
+Pre-credits = Pre-credits
+Post-credits = Post-credits
+Episode = Episode
+Episode part {} = Episode part {}

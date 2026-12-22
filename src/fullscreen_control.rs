@@ -17,6 +17,7 @@ pub struct UnifiedBarOutcome {
     pub toggle_skip: bool,
     pub dropped_on_playlist: bool,
     pub seeked_to: Option<f64>,
+    pub skip_chapter_picked: Option<crate::skip::SkipChapterEntry>,
 }
 
 pub struct FullscreenControls {
@@ -152,6 +153,7 @@ impl FullscreenControls {
         is_dragging_files: bool,
         in_fullscreen: bool,
         skip_ranges: &[(f64, f64)],
+        skip_bypass: Option<(f64, f64)>,
         skip_active: bool,
         skip_open: bool,
         skip_preview_dur: f64,
@@ -164,6 +166,7 @@ impl FullscreenControls {
             toggle_skip: false,
             dropped_on_playlist: false,
             seeked_to: None,
+            skip_chapter_picked: None,
         };
 
         let (pos, dur) = if is_playing {
@@ -502,7 +505,8 @@ impl FullscreenControls {
                         },
                     );
 
-                    // Direct Chapters dropdown
+                    // Direct Chapters dropdown (native chapters + homemade chapters built from skip zones)
+                    let homemade_chapters = crate::skip::build_skip_chapters(skip_ranges, dur);
                     let ch_label = lang.entry("Chapters").label;
                     ui.menu_button(
                         RichText::new(ch_label)
@@ -510,8 +514,8 @@ impl FullscreenControls {
                             .color(accent_purple())
                             .strong(),
                         |ui| {
-                            ui.set_min_width(180.0);
-                            if other.chapters.is_empty() {
+                            ui.set_min_width(220.0);
+                            if other.chapters.is_empty() && homemade_chapters.is_empty() {
                                 ui.label(
                                     RichText::new(lang.entry("None").label)
                                         .size(11.5)
@@ -534,6 +538,49 @@ impl FullscreenControls {
                                 }
                                 if let Some(idx) = picked {
                                     other.set_chapter(mpv, idx);
+                                }
+                                if !homemade_chapters.is_empty() {
+                                    if !other.chapters.is_empty() {
+                                        ui.separator();
+                                    }
+                                    for entry in &homemade_chapters {
+                                        let is_skip = entry.is_skip_zone();
+                                        let is_bypassed = entry.skip_range.is_some_and(|(s, e)| {
+                                            skip_bypass.is_some_and(|(bs, be)| {
+                                                (bs - s).abs() < 0.25 && (be - e).abs() < 0.25
+                                            })
+                                        });
+                                        let is_current = pos >= entry.start && pos < entry.end;
+                                        let selected = if is_skip {
+                                            is_bypassed || is_current
+                                        } else {
+                                            is_current
+                                        };
+                                        let icon = if is_skip { "⏭" } else { "▸" };
+                                        let color = if is_skip {
+                                            accent_orange()
+                                        } else {
+                                            accent_purple()
+                                        };
+                                        let time_range = if entry.end > entry.start + 0.1 {
+                                            format!(
+                                                "{} – {}",
+                                                ControlsPane::format_time(entry.start),
+                                                ControlsPane::format_time(entry.end)
+                                            )
+                                        } else {
+                                            ControlsPane::format_time(entry.start)
+                                        };
+                                        let label = format!(
+                                            "{icon}  {}  ({time_range})",
+                                            entry.format_label(lang)
+                                        );
+                                        let rt = RichText::new(label).color(color);
+                                        if ui.selectable_label(selected, rt).clicked() {
+                                            outcome.skip_chapter_picked = Some(*entry);
+                                            ui.close();
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -605,6 +652,7 @@ impl FullscreenControls {
         playlist_hovered: bool,
         is_dragging_files: bool,
         skip_ranges: &[(f64, f64)],
+        skip_bypass: Option<(f64, f64)>,
         skip_active: bool,
         skip_open: bool,
         skip_preview_dur: f64,
@@ -663,6 +711,7 @@ impl FullscreenControls {
                 toggle_skip: false,
                 dropped_on_playlist: false,
                 seeked_to: None,
+                skip_chapter_picked: None,
             };
         }
 
@@ -676,6 +725,7 @@ impl FullscreenControls {
             toggle_skip: false,
             dropped_on_playlist: false,
             seeked_to: None,
+            skip_chapter_picked: None,
         };
 
         egui::Area::new(egui::Id::unique("fullscreen_overlay_controls"))
@@ -703,6 +753,7 @@ impl FullscreenControls {
                             is_dragging_files,
                             true,
                             skip_ranges,
+                            skip_bypass,
                             skip_active,
                             skip_open,
                             skip_preview_dur,

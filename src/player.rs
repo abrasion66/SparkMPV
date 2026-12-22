@@ -8,6 +8,13 @@ use std::sync::{Arc, Mutex};
 
 pub type GetProcAddrArc = Arc<dyn for<'a> Fn(&'a CStr) -> *const c_void + Send + Sync>;
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlayerInteraction {
+    pub clicked: bool,
+    pub double_clicked: bool,
+    pub drag_started: bool,
+}
+
 /// Wrapper propriétaire qui garantit que RenderContext est libéré AVANT Mpv
 /// (en Rust, les champs sont droppés dans l'ordre de déclaration).
 struct OwnedRenderContext {
@@ -1137,8 +1144,9 @@ impl PlayerPane {
     }
 
     
-    pub fn ui(&mut self, ui: &mut egui::Ui, is_playing: bool) -> bool {
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click());
+    pub fn ui(&mut self, ui: &mut egui::Ui, is_playing: bool) -> PlayerInteraction {
+        let (rect, response) =
+            ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         if ui.ctx().input(|i| i.focused) && response.hovered() {
             if !ui.ctx().egui_wants_keyboard_input() {
                 ui.ctx().input(|i| {
@@ -1161,7 +1169,11 @@ impl PlayerPane {
         } else {
             self.paint_mire(ui.ctx(), ui.painter(), rect);
         }
-        response.double_clicked()
+        PlayerInteraction {
+            clicked: response.clicked_by(egui::PointerButton::Primary),
+            double_clicked: response.double_clicked(),
+            drag_started: response.drag_started_by(egui::PointerButton::Primary),
+        }
     }
 
     fn adjust_volume(&self, delta: f64) {

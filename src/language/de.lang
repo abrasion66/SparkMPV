@@ -202,3 +202,17 @@ Within 5 minutes of quitting, the analog clock turns red and the digital clock s
 Automatic sleep/screensaver inhibitor during playback = Automatische Standby-/Bildschirmschoner-Sperre bei Wiedergabe
 Single-instance warning (Open anyway / Cancel) = Einzelinstanz-Warnung (Trotzdem öffnen / Abbrechen)
 Background playlist advance, Skip jumps, and Auto-quit = Playlist-Weiterschaltung, Skip-Sprünge und Auto-Beenden im Hintergrund
+
+# Skip-OSD-Meldungen
+Credits skipped = Vorspann/Abspann übersprungen
+Opening skipped = Opening übersprungen
+Ending skipped = Ending übersprungen
+Interlude skipped = Zwischenspiel übersprungen
+Credits = Vorspann/Abspann
+Opening = Opening
+Ending = Ending
+Interlude = Zwischenspiel
+Pre-credits = Vor dem Vorspann
+Post-credits = Nach dem Abspann
+Episode = Episode
+Episode part {} = Episode Teil {}

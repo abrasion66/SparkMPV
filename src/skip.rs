@@ -153,6 +153,8 @@ pub struct SkipManager {
     saved_was_paused: bool,
     saved_path: String,
     last_skip_at: Option<(String, Instant)>,
+    bypass_range: Option<(f64, f64)>,
+    bypass_seen_inside: bool,
     last_target_path: String,
     last_preview_time: f64,
     last_preview_at: Option<Instant>,
@@ -954,6 +956,8 @@ impl SkipManager {
             saved_was_paused: false,
             saved_path: String::new(),
             last_skip_at: None,
+            bypass_range: None,
+            bypass_seen_inside: false,
             last_target_path: String::new(),
             last_preview_time: -1.0,
             last_preview_at: None,
@@ -1179,6 +1183,21 @@ impl SkipManager {
 
     pub fn reset_skip_guard(&mut self) {
         self.last_skip_at = None;
+    }
+
+    pub fn force_watch_range(&mut self, start: f64, end: f64) {
+        self.bypass_range = Some((start, end));
+        self.bypass_seen_inside = false;
+        self.last_skip_at = None;
+    }
+
+    pub fn bypass_range(&self) -> Option<(f64, f64)> {
+        self.bypass_range
+    }
+
+    pub fn clear_bypass(&mut self) {
+        self.bypass_range = None;
+        self.bypass_seen_inside = false;
     }
 
     pub fn cancel_scan(&mut self) {
@@ -1495,7 +1514,8 @@ impl SkipManager {
         };
         let fk = file_key(p);
         let det_map = self.detected.get(&fk);
-        list.iter()
+        let mut ranges: Vec<(f64, f64)> = list
+            .iter()
             .enumerate()
             .filter_map(|(i, r)| {
                 if let Some(m) = det_map
@@ -1512,7 +1532,9 @@ impl SkipManager {
                 }
                 Some((r.start, r.end))
             })
-            .collect()
+            .collect();
+        ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+        ranges
     }
 
     pub fn has_ranges(&self, path: Option<&Path>) -> bool {
@@ -1546,19 +1568,22 @@ impl SkipManager {
     }
 
     /// Pure read-only check used before `loadfile` (does not arm `last_skip_at`).
-    pub fn peek_autoskip(&self, path: &Path, pos: f64, dur: f64) -> Option<f64> {
+    /// Returns `Some((target_pos, osd_label_key))`.
+    pub fn peek_autoskip(&self, path: &Path, pos: f64, dur: f64) -> Option<(f64, &'static str)> {
         if !self.active || self.open || dur <= 0.5 {
             return None;
         }
-        let ranges = self.effective_ranges(Some(path));
-        if ranges.is_empty() {
+        let valid: Vec<(f64, f64)> = self
+            .effective_ranges(Some(path))
+            .into_iter()
+            .filter(|&(s, e)| e - s >= 0.5)
+            .collect();
+        let total = valid.len();
+        if total == 0 {
             return None;
         }
         let pos = pos.max(0.0);
-        for (start, end) in ranges {
-            if end - start < 0.5 {
-                continue;
-            }
+        for (idx, (start, end)) in valid.into_iter().enumerate() {
             let end_clamped = end.min(dur);
             if pos >= (start - 0.15).max(0.0) && pos < (end_clamped - 0.35) {
                 let target = if end_clamped >= dur - 0.4 {
@@ -1566,25 +1591,47 @@ impl SkipManager {
                 } else {
                     end_clamped
                 };
-                return Some(target);
+                return Some((target, skip_label_key(idx, total)));
             }
         }
         None
     }
 
-    /// Returns `Some(target_pos)` when playback is currently inside an active (or detected) skip range.
-    pub fn check_autoskip(&mut self, path: &Path, pos: f64, dur: f64) -> Option<f64> {
+    /// Returns `Some((target_pos, osd_label_key))` when playback is currently inside an active (or detected) skip range.
+    pub fn check_autoskip(
+        &mut self,
+        path: &Path,
+        pos: f64,
+        dur: f64,
+    ) -> Option<(f64, &'static str)> {
         if !self.active || self.open || dur <= 0.5 {
             return None;
         }
-        let ranges = self.effective_ranges(Some(path));
-        if ranges.is_empty() {
+        let valid: Vec<(f64, f64)> = self
+            .effective_ranges(Some(path))
+            .into_iter()
+            .filter(|&(s, e)| e - s >= 0.5)
+            .collect();
+        let total = valid.len();
+        if total == 0 {
             return None;
         }
         let pos = pos.max(0.0);
+        if let Some((bs, be)) = self.bypass_range {
+            let inside_bypass = pos >= (bs - 0.5).max(0.0) && pos <= be + 0.5;
+            if inside_bypass {
+                self.bypass_seen_inside = true;
+            } else if self.bypass_seen_inside {
+                self.bypass_range = None;
+                self.bypass_seen_inside = false;
+            }
+        }
         let pkey = file_key(path);
-        for (start, end) in ranges {
-            if end - start < 0.5 {
+        for (idx, (start, end)) in valid.into_iter().enumerate() {
+            if let Some((bs, be)) = self.bypass_range
+                && (bs - start).abs() < 0.25
+                && (be - end).abs() < 0.25
+            {
                 continue;
             }
             let end_clamped = end.min(dur);
@@ -1602,7 +1649,7 @@ impl SkipManager {
                 } else {
                     end_clamped
                 };
-                return Some(target);
+                return Some((target, skip_label_key(idx, total)));
             }
         }
         None
@@ -2362,4 +2409,164 @@ impl SkipManager {
 
         seek_preview
     }
+}
+
+/// Returns the translation key describing which skip zone was jumped,
+/// given its chronological index within the sorted valid skip ranges.
+pub fn skip_label_key(index: usize, total: usize) -> &'static str {
+    if total <= 1 {
+        "Credits skipped"
+    } else if index == 0 {
+        "Opening skipped"
+    } else if index + 1 == total {
+        "Ending skipped"
+    } else {
+        "Interlude skipped"
+    }
+}
+
+/// Returns the translation key for a skip zone shown as a selectable chapter.
+pub fn skip_chapter_label_key(index: usize, total: usize) -> &'static str {
+    if total <= 1 {
+        "Credits"
+    } else if index == 0 {
+        "Opening"
+    } else if index + 1 == total {
+        "Ending"
+    } else {
+        "Interlude"
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipChapterKind {
+    PreCredits,
+    PostCredits,
+    Episode,
+    EpisodePart(usize),
+    SkipZone(&'static str),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SkipChapterEntry {
+    pub start: f64,
+    pub end: f64,
+    pub kind: SkipChapterKind,
+    /// Original skip range `(start, end)` when this entry is a skip zone (clicking forces watching it).
+    pub skip_range: Option<(f64, f64)>,
+}
+
+impl SkipChapterEntry {
+    pub fn format_label(&self, lang: &LangManager) -> String {
+        match self.kind {
+            SkipChapterKind::PreCredits => lang.entry("Pre-credits").label,
+            SkipChapterKind::PostCredits => lang.entry("Post-credits").label,
+            SkipChapterKind::Episode => lang.entry("Episode").label,
+            SkipChapterKind::EpisodePart(n) => lang
+                .entry("Episode part {}")
+                .label
+                .replace("{}", &n.to_string()),
+            SkipChapterKind::SkipZone(key) => lang.entry(key).label,
+        }
+    }
+
+    pub fn is_skip_zone(&self) -> bool {
+        self.skip_range.is_some()
+    }
+}
+
+/// Builds a homemade chapter timeline around defined skip ranges:
+/// pre-credits, skip zones (Credits / Opening / Interlude / Ending),
+/// episode (or Episode part 1, 2, ... when split by interludes), and post-credits.
+pub fn build_skip_chapters(skip_ranges: &[(f64, f64)], duration: f64) -> Vec<SkipChapterEntry> {
+    const MIN_SEG: f64 = 2.0;
+
+    let mut valid: Vec<(f64, f64)> = skip_ranges
+        .iter()
+        .copied()
+        .filter(|&(s, e)| e - s >= 0.5)
+        .collect();
+    if valid.is_empty() {
+        return Vec::new();
+    }
+    valid.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let has_dur = duration.is_finite() && duration > 0.5;
+    let total = valid.len();
+    let first_start = valid[0].0;
+    let last_end = valid[total - 1].1;
+    let has_after = has_dur && duration > last_end + MIN_SEG;
+    let single_is_ending = total == 1 && (!has_after || (has_dur && first_start >= duration * 0.5));
+
+    let mut out = Vec::with_capacity(total * 2 + 1);
+
+    // Segment before the first skip zone
+    if first_start >= MIN_SEG {
+        let before_kind = if single_is_ending {
+            SkipChapterKind::Episode
+        } else {
+            SkipChapterKind::PreCredits
+        };
+        out.push(SkipChapterEntry {
+            start: 0.0,
+            end: first_start,
+            kind: before_kind,
+            skip_range: None,
+        });
+    }
+
+    // Count valid content gaps between consecutive skip zones
+    let mut gap_count = 0usize;
+    for i in 0..total.saturating_sub(1) {
+        if valid[i + 1].0 - valid[i].1 >= MIN_SEG {
+            gap_count += 1;
+        }
+    }
+
+    let mut part_num = 1usize;
+    for (idx, &(s, e)) in valid.iter().enumerate() {
+        let zone_key = skip_chapter_label_key(idx, total);
+        out.push(SkipChapterEntry {
+            start: s,
+            end: if has_dur { e.min(duration) } else { e },
+            kind: SkipChapterKind::SkipZone(zone_key),
+            skip_range: Some((s, e)),
+        });
+
+        if idx + 1 < total {
+            let next_start = valid[idx + 1].0;
+            if next_start - e >= MIN_SEG {
+                let kind = if gap_count <= 1 {
+                    SkipChapterKind::Episode
+                } else {
+                    let k = SkipChapterKind::EpisodePart(part_num);
+                    part_num += 1;
+                    k
+                };
+                out.push(SkipChapterEntry {
+                    start: e,
+                    end: next_start,
+                    kind,
+                    skip_range: None,
+                });
+            }
+        }
+    }
+
+    // Segment after the last skip zone
+    if has_after {
+        let after_kind = if total == 1 && !single_is_ending {
+            SkipChapterKind::Episode
+        } else {
+            SkipChapterKind::PostCredits
+        };
+        out.push(SkipChapterEntry {
+            start: last_end,
+            end: duration,
+            kind: after_kind,
+            skip_range: None,
+        });
+    }
+
+    out
 }

@@ -494,9 +494,15 @@ impl OtherPane {
         ui: &mut egui::Ui,
         mpv: &Mpv,
         is_focused: bool,
+        skip_ranges: &[(f64, f64)],
+        skip_bypass: Option<(f64, f64)>,
         lang: &LangManager,
-    ) -> bool {
+    ) -> (bool, Option<crate::skip::SkipChapterEntry>) {
         self.sync_from_mpv(mpv, lang);
+        let cur_dur: f64 = mpv.get_property("duration").unwrap_or(0.0);
+        let cur_pos: f64 = mpv.get_property("time-pos").unwrap_or(0.0);
+        let homemade_chapters = crate::skip::build_skip_chapters(skip_ranges, cur_dur);
+        let mut picked_skip: Option<crate::skip::SkipChapterEntry> = None;
 
         let is_playing = !self.last_path.is_empty();
         let border_color = if is_focused {
@@ -609,8 +615,11 @@ impl OtherPane {
                             }
 
                             let ch_active = self.active_tab == ActiveTab::Chapters;
-                            let ch_lbl =
-                                format!("{} ({})", lang.t("Chapters"), self.chapters.len());
+                            let ch_lbl = format!(
+                                "{} ({})",
+                                lang.t("Chapters"),
+                                self.chapters.len() + homemade_chapters.len()
+                            );
                             if ui
                                 .add(
                                     egui::Button::new(
@@ -725,7 +734,7 @@ impl OtherPane {
                                     }
                                 }
                                 ActiveTab::Chapters => {
-                                    if self.chapters.is_empty() {
+                                    if self.chapters.is_empty() && homemade_chapters.is_empty() {
                                         ui.label(
                                             RichText::new(lang.t("None"))
                                                 .size(11.5)
@@ -750,6 +759,53 @@ impl OtherPane {
                                     }
                                     if let Some(idx) = clicked_chapter {
                                         self.set_chapter(mpv, idx);
+                                    }
+                                    if !homemade_chapters.is_empty() {
+                                        if !self.chapters.is_empty() {
+                                            ui.add_space(4.0);
+                                        }
+                                        for entry in &homemade_chapters {
+                                            let is_skip = entry.is_skip_zone();
+                                            let is_bypassed = entry.skip_range.is_some_and(|(s, e)| {
+                                                skip_bypass.is_some_and(|(bs, be)| {
+                                                    (bs - s).abs() < 0.25 && (be - e).abs() < 0.25
+                                                })
+                                            });
+                                            let is_current =
+                                                cur_pos >= entry.start && cur_pos < entry.end;
+                                            let is_active = if is_skip {
+                                                is_bypassed || is_current
+                                            } else {
+                                                is_current
+                                            };
+                                            let accent = if is_skip {
+                                                accent_orange()
+                                            } else {
+                                                accent_purple()
+                                            };
+                                            let badge = if is_skip { "⏭" } else { "▸" };
+                                            let label = entry.format_label(lang);
+                                            let time_str = if entry.end > entry.start + 0.1 {
+                                                format!(
+                                                    "{} – {}",
+                                                    Self::format_time(entry.start),
+                                                    Self::format_time(entry.end)
+                                                )
+                                            } else {
+                                                Self::format_time(entry.start)
+                                            };
+                                            if Self::draw_track_row(
+                                                ui,
+                                                is_active,
+                                                accent,
+                                                Some(badge),
+                                                &label,
+                                                Some(&time_str),
+                                            ) {
+                                                picked_skip = Some(*entry);
+                                            }
+                                            ui.add_space(2.0);
+                                        }
                                     }
                                 }
                     ActiveTab::Output => {
@@ -808,9 +864,10 @@ impl OtherPane {
             Stroke::new(border_width, border_color),
             egui::StrokeKind::Inside,
         );
-        ui.input(|i| {
+        let clicked = ui.input(|i| {
             (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
                 && i.pointer.interact_pos().map_or(false, |p| rect.contains(p))
-        })
+        });
+        (clicked, picked_skip)
     }
 }

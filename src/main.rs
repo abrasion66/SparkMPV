@@ -95,8 +95,11 @@ struct BgPlaylistState {
     next_index: Option<usize>,
     skip_active: bool,
     skip_ranges: Vec<(f64, f64)>,
+    skip_bypass: Option<(f64, f64)>,
+    skip_bypass_seen_inside: bool,
+    skip_bypass_cleared: bool,
     last_skip_at: Option<std::time::Instant>,
-    pending_skip_osd: bool,
+    pending_skip_osd: Option<&'static str>,
     last_switch_at: std::time::Instant,
     pending_advance: Option<(usize, PathBuf)>,
     pending_stop: bool,
@@ -237,6 +240,7 @@ pub struct SparkPlayerApp {
     skip: SkipManager,
     fs_return_layout: UiLayout,
     last_classic_video_rect: Option<egui::Rect>,
+    pending_video_click_at: Option<std::time::Instant>,
 }
 
 impl SparkPlayerApp {
@@ -312,8 +316,11 @@ impl SparkPlayerApp {
             next_index: None,
             skip_active: false,
             skip_ranges: Vec::new(),
+            skip_bypass: None,
+            skip_bypass_seen_inside: false,
+            skip_bypass_cleared: false,
             last_skip_at: None,
-            pending_skip_osd: false,
+            pending_skip_osd: None,
             last_switch_at: std::time::Instant::now(),
             pending_advance: None,
             pending_stop: false,
@@ -471,11 +478,38 @@ impl SparkPlayerApp {
                                         continue;
                                     }
                                 }
-                                if let Some(&(_, end_t)) = state
+                                let valid: Vec<(f64, f64)> = state
                                     .skip_ranges
                                     .iter()
-                                    .find(|&&(s, e)| pos >= s && pos < e - 0.15)
-                                {
+                                    .copied()
+                                    .filter(|&(s, e)| e - s >= 0.5)
+                                    .collect();
+                                if let Some((bs, be)) = state.skip_bypass {
+                                    let inside_bypass =
+                                        pos >= (bs - 0.5).max(0.0) && pos <= be + 0.5;
+                                    if inside_bypass {
+                                        state.skip_bypass_seen_inside = true;
+                                    } else if state.skip_bypass_seen_inside {
+                                        state.skip_bypass = None;
+                                        state.skip_bypass_seen_inside = false;
+                                        state.skip_bypass_cleared = true;
+                                    }
+                                }
+                                let valid_total = valid.len();
+                                let hit = valid
+                                    .into_iter()
+                                    .enumerate()
+                                    .find(|&(_, (s, e))| {
+                                        if let Some((bs, be)) = state.skip_bypass
+                                            && (bs - s).abs() < 0.25
+                                            && (be - e).abs() < 0.25
+                                        {
+                                            return false;
+                                        }
+                                        pos >= s && pos < e - 0.15
+                                    })
+                                    .map(|(idx, (_, e))| (e, skip::skip_label_key(idx, valid_total)));
+                                if let Some((end_t, label_key)) = hit {
                                     if end_t >= dur - 0.1 {
                                         bg_action = match bg_finish_track(&mut state, cur_idx) {
                                             BgTrackEnd::Load(p) => BgAction::Load(p),
@@ -484,7 +518,7 @@ impl SparkPlayerApp {
                                         };
                                     } else {
                                         state.last_skip_at = Some(std::time::Instant::now());
-                                        state.pending_skip_osd = true;
+                                        state.pending_skip_osd = Some(label_key);
                                         bg_action = BgAction::Seek(end_t);
                                     }
                                 }
@@ -573,6 +607,7 @@ impl SparkPlayerApp {
             skip: SkipManager::load(),
             fs_return_layout: initial_layout,
             last_classic_video_rect: None,
+            pending_video_click_at: None,
         };
 
         if !cli.files.is_empty() {
@@ -590,7 +625,7 @@ impl SparkPlayerApp {
                     .map(|t| t.duration)
                     .filter(|&d| d > 0.5);
                 let start_check = resume_pos.unwrap_or(0.0);
-                if let Some(skip_to) =
+                if let Some((skip_to, label_key)) =
                     app.skip.peek_autoskip(path, start_check, own_dur.unwrap_or(f64::INFINITY))
                 {
                     let _ = app.mpv.set_property("start", format!("{skip_to:.3}"));
@@ -601,7 +636,7 @@ impl SparkPlayerApp {
                     app.pending_seek = None;
                     app.last_saved_pos = skip_to;
                     app.show_osd(
-                        format!("⏭ {}", app.lang.entry("Skip").label),
+                        format!("⏭ {}", app.lang.entry(label_key).label),
                         None,
                         accent_orange(),
                     );
@@ -943,6 +978,7 @@ impl SparkPlayerApp {
             self.playlist.ensure_next_shuffle();
             self.config.save_playlist(&self.playlist.items, idx);
             self.skip.reset_skip_guard();
+            self.skip.clear_bypass();
             self.skip.cancel_scan();
             let resume_pos = self
                 .config
@@ -955,7 +991,7 @@ impl SparkPlayerApp {
                 .map(|t| t.duration)
                 .filter(|&d| d > 0.5);
             let start_check = resume_pos.unwrap_or(0.0);
-            if let Some(skip_to) =
+            if let Some((skip_to, label_key)) =
                 self.skip.peek_autoskip(&path, start_check, own_dur.unwrap_or(f64::INFINITY))
             {
                 if let Some(real_dur) = own_dur
@@ -979,7 +1015,7 @@ impl SparkPlayerApp {
                 self.pending_seek = None;
                 self.last_saved_pos = skip_to;
                 self.show_osd(
-                    format!("⏭ {}", self.lang.entry("Skip").label),
+                    format!("⏭ {}", self.lang.entry(label_key).label),
                     None,
                     accent_orange(),
                 );
@@ -1027,6 +1063,7 @@ impl SparkPlayerApp {
         self.pending_start_reset = None;
         self.skip.cancel_scan();
         self.skip.reset_skip_guard();
+        self.skip.clear_bypass();
         self.playlist.current_index = None;
         self.player.is_paused = false;
         self.pending_seek = None;
@@ -1224,11 +1261,13 @@ impl SparkPlayerApp {
         } else {
             Vec::new()
         };
+        let bypass = self.skip.bypass_range();
         let quit_time = self
             .menu
             .auto_quit
             .quit_target()
             .map(|qt| (qt.hour, qt.minute));
+        let bypass_changed = state.skip_bypass != bypass;
         let changed = reset_switch_timer
             || state.items_hash != hash
             || state.current_index != cur_idx
@@ -1236,6 +1275,7 @@ impl SparkPlayerApp {
             || state.next_index != next_idx
             || state.skip_active != eff_skip_active
             || state.skip_ranges != eff_ranges
+            || bypass_changed
             || state.quit_at_file_end != self.menu.auto_quit.at_file_end
             || state.quit_at_playlist_end != self.menu.auto_quit.at_playlist_end
             || state.quit_at_time != quit_time
@@ -1253,6 +1293,12 @@ impl SparkPlayerApp {
         state.next_index = next_idx;
         state.skip_active = eff_skip_active;
         state.skip_ranges = eff_ranges;
+        if bypass_changed {
+            state.skip_bypass = bypass;
+            state.skip_bypass_seen_inside = false;
+            state.skip_bypass_cleared = false;
+            state.last_skip_at = None;
+        }
         state.quit_at_file_end = self.menu.auto_quit.at_file_end;
         state.quit_at_playlist_end = self.menu.auto_quit.at_playlist_end;
         state.quit_at_time = quit_time;
@@ -1260,7 +1306,10 @@ impl SparkPlayerApp {
         if reset_switch_timer {
             state.pending_advance = None;
             state.pending_stop = false;
-            state.pending_skip_osd = false;
+            state.pending_skip_osd = None;
+            state.skip_bypass = None;
+            state.skip_bypass_seen_inside = false;
+            state.skip_bypass_cleared = false;
             state.last_skip_at = None;
             state.last_switch_at = std::time::Instant::now();
         }
@@ -1277,7 +1326,15 @@ impl SparkPlayerApp {
             self.menu.auto_quit.skip_current_min = None;
         }
 
-        let (cleared, pending_adv, pending_stop, pending_quit, pending_skip_osd, bg_next) = {
+        let (
+            cleared,
+            pending_adv,
+            pending_stop,
+            pending_quit,
+            pending_skip_osd,
+            skip_bypass_cleared,
+            bg_next,
+        ) = {
             let Ok(mut state) = self.bg_playlist.lock() else {
                 return false;
             };
@@ -1285,7 +1342,8 @@ impl SparkPlayerApp {
             let pending_adv = state.pending_advance.take();
             let pending_stop = std::mem::take(&mut state.pending_stop);
             let pending_quit = std::mem::take(&mut state.pending_quit);
-            let pending_skip_osd = std::mem::take(&mut state.pending_skip_osd);
+            let pending_skip_osd = state.pending_skip_osd.take();
+            let skip_bypass_cleared = std::mem::take(&mut state.skip_bypass_cleared);
             let bg_next = state.next_index;
             (
                 cleared,
@@ -1293,9 +1351,14 @@ impl SparkPlayerApp {
                 pending_stop,
                 pending_quit,
                 pending_skip_osd,
+                skip_bypass_cleared,
                 bg_next,
             )
         };
+
+        if skip_bypass_cleared {
+            self.skip.clear_bypass();
+        }
 
         for p in cleared {
             self.config.clear_timestamp(&p);
@@ -1313,13 +1376,14 @@ impl SparkPlayerApp {
             self.pending_start_reset = None;
             self.skip.cancel_scan();
             self.skip.reset_skip_guard();
+            self.skip.clear_bypass();
             return true;
         }
 
-        if pending_skip_osd {
+        if let Some(label_key) = pending_skip_osd {
             self.skip.reset_skip_guard();
             self.show_osd(
-                format!("⏭ {}", self.lang.entry("Skip").label),
+                format!("⏭ {}", self.lang.entry(label_key).label),
                 None,
                 accent_orange(),
             );
@@ -1329,6 +1393,7 @@ impl SparkPlayerApp {
             self.pending_start_reset = None;
             self.skip.cancel_scan();
             self.skip.reset_skip_guard();
+            self.skip.clear_bypass();
             self.playlist.current_index = None;
             self.player.is_paused = false;
             self.pending_seek = None;
@@ -1355,12 +1420,100 @@ impl SparkPlayerApp {
                 self.pending_start_reset = None;
                 self.last_saved_pos = -1.0;
                 self.skip.reset_skip_guard();
+                self.skip.clear_bypass();
                 self.skip.cancel_scan();
             }
         }
 
         self.push_bg_playlist_state(false);
         false
+    }
+
+    fn jump_to_chapter_entry(&mut self, entry: skip::SkipChapterEntry) {
+        let accent = if let Some((s, e)) = entry.skip_range {
+            self.skip.force_watch_range(s, e);
+            accent_orange()
+        } else {
+            self.skip.clear_bypass();
+            accent_purple()
+        };
+        self.pending_seek = None;
+        self.seek_exact(entry.start);
+        let _ = self.mpv.set_property("pause", false);
+        self.player.is_paused = false;
+        self.last_saved_pos = entry.start;
+        self.push_bg_playlist_state(false);
+        self.mpris
+            .notify_seeked((entry.start.max(0.0) * 1_000_000.0) as i64);
+        self.show_osd(
+            format!(
+                "▶ {} ({})",
+                entry.format_label(&self.lang),
+                ControlsPane::format_time(entry.start)
+            ),
+            None,
+            accent,
+        );
+    }
+
+    fn tick_pending_video_click(&mut self, ctx: &egui::Context) {
+        let Some(clicked_at) = self.pending_video_click_at else {
+            return;
+        };
+        const DOUBLE_CLICK_DELAY: std::time::Duration = std::time::Duration::from_millis(260);
+        let elapsed = clicked_at.elapsed();
+        if elapsed >= DOUBLE_CLICK_DELAY {
+            self.pending_video_click_at = None;
+            self.handle_control_action(ControlAction::TogglePause);
+        } else {
+            ctx.request_repaint_after(
+                DOUBLE_CLICK_DELAY
+                    .saturating_sub(elapsed)
+                    .max(std::time::Duration::from_millis(10)),
+            );
+        }
+    }
+
+    fn handle_video_interaction(
+        &mut self,
+        ctx: &egui::Context,
+        clicked: bool,
+        double_clicked: bool,
+        drag_started: bool,
+        in_fullscreen_view: bool,
+        return_layout: UiLayout,
+    ) {
+        if menu::is_menu_blocking_clicks() || self.skip.open {
+            return;
+        }
+        if drag_started {
+            self.pending_video_click_at = None;
+            if in_fullscreen_view || self.fullscreen.mode != ViewMode::Normal || self.fs_overlay.active {
+                self.menu.layout = UiLayout::Classic;
+                self.menu.layout.save();
+                self.fs_return_layout = UiLayout::Classic;
+                self.fs_overlay.set_active(ctx, false);
+                self.fullscreen.set_mode(ctx, ViewMode::Normal);
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            return;
+        }
+        if double_clicked {
+            self.pending_video_click_at = None;
+            if in_fullscreen_view {
+                self.menu.layout = self.fs_return_layout;
+                self.fullscreen.set_mode(ctx, ViewMode::Normal);
+            } else {
+                self.fs_return_layout = return_layout;
+                self.fs_overlay.set_active(ctx, false);
+                self.fullscreen.set_mode(ctx, ViewMode::Fullscreen);
+            }
+            return;
+        }
+        if clicked {
+            self.pending_video_click_at = Some(std::time::Instant::now());
+            ctx.request_repaint_after(std::time::Duration::from_millis(270));
+        }
     }
 
     fn auto_quit_extra_secs(&self, is_playing: bool) -> Option<i32> {
@@ -1461,7 +1614,8 @@ impl SparkPlayerApp {
             if dur > 0.0 && !seeking {
                 if cur_pos < 1.5 {
                     let effective_target = if let Some(path) = self.current_media_path()
-                        && let Some(skip_to) = self.skip.check_autoskip(&path, seek_target, dur)
+                        && let Some((skip_to, label_key)) =
+                            self.skip.check_autoskip(&path, seek_target, dur)
                     {
                         if skip_to >= dur - 0.1 {
                             self.pending_seek = None;
@@ -1476,7 +1630,7 @@ impl SparkPlayerApp {
                             return;
                         }
                         self.show_osd(
-                            format!("⏭ {}", self.lang.entry("Skip").label),
+                            format!("⏭ {}", self.lang.entry(label_key).label),
                             None,
                             accent_orange(),
                         );
@@ -1524,7 +1678,8 @@ impl SparkPlayerApp {
                 let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
                 if let Some(path) = self.playlist.items.get(idx).cloned() {
                     if self.pending_seek.is_none()
-                        && let Some(target) = self.skip.check_autoskip(&path, pos, dur)
+                        && let Some((target, label_key)) =
+                            self.skip.check_autoskip(&path, pos, dur)
                     {
                         if target >= dur - 0.1 {
                             self.config.clear_timestamp(&path);
@@ -1543,7 +1698,7 @@ impl SparkPlayerApp {
                         self.mpris
                             .notify_seeked((target.max(0.0) * 1_000_000.0) as i64);
                         self.show_osd(
-                            format!("⏭ {}", self.lang.entry("Skip").label),
+                            format!("⏭ {}", self.lang.entry(label_key).label),
                             None,
                             accent_orange(),
                         );
@@ -1581,7 +1736,8 @@ impl SparkPlayerApp {
                     let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
                     let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
                     if self.pending_seek.is_none()
-                        && let Some(target) = self.skip.check_autoskip(&path, pos, dur)
+                        && let Some((target, label_key)) =
+                            self.skip.check_autoskip(&path, pos, dur)
                     {
                         if target >= dur - 0.1 {
                             self.config.clear_timestamp(&path);
@@ -1598,7 +1754,7 @@ impl SparkPlayerApp {
                         self.mpris
                             .notify_seeked((target.max(0.0) * 1_000_000.0) as i64);
                         self.show_osd(
-                            format!("⏭ {}", self.lang.entry("Skip").label),
+                            format!("⏭ {}", self.lang.entry(label_key).label),
                             None,
                             accent_orange(),
                         );
@@ -2060,7 +2216,14 @@ impl SparkPlayerApp {
                         painter.rect_filled(seg_rect, egui::CornerRadius::same(2), col);
                     }
                 } else {
-                    let box_w = 236.0_f32.min((rect.width() - 32.0).max(120.0));
+                    let osd_font = egui::FontId::proportional(24.0);
+                    let text_col =
+                        Color32::from_rgba_unmultiplied(245, 245, 252, (255.0 * alpha) as u8);
+                    let measured =
+                        painter.layout_no_wrap(osd.text.clone(), osd_font.clone(), text_col);
+                    let box_w = (measured.size().x + 48.0)
+                        .max(200.0)
+                        .min((rect.width() - 32.0).max(120.0));
                     let box_h = 60.0_f32;
                     let box_rect =
                         egui::Rect::from_center_size(rect.center(), Vec2::new(box_w, box_h));
@@ -2080,8 +2243,8 @@ impl SparkPlayerApp {
                         box_rect.center(),
                         egui::Align2::CENTER_CENTER,
                         &osd.text,
-                        egui::FontId::proportional(24.0),
-                        Color32::from_rgba_unmultiplied(245, 245, 252, (255.0 * alpha) as u8),
+                        osd_font,
+                        text_col,
                     );
                 }
             }
@@ -2332,6 +2495,7 @@ impl SparkPlayerApp {
                     is_dragging_files,
                     false,
                     &skip_ranges,
+                    self.skip.bypass_range(),
                     self.skip.active,
                     self.skip.open,
                     skip_preview_dur,
@@ -2343,6 +2507,9 @@ impl SparkPlayerApp {
             if let Some(new_pos) = outcome.seeked_to {
                 self.mpris
                     .notify_seeked((new_pos.max(0.0) * 1_000_000.0) as i64);
+            }
+            if let Some(entry) = outcome.skip_chapter_picked {
+                self.jump_to_chapter_entry(entry);
             }
             if let Some(act) = outcome.action {
                 self.handle_control_action(act);
@@ -2414,10 +2581,15 @@ impl SparkPlayerApp {
                             let sz = ui.available_size();
                             ui.set_min_size(sz);
                             ui.set_max_size(sz);
-                            if self.player.ui(ui, is_playing) && !self.skip.open {
-                                self.fs_return_layout = UiLayout::Classic;
-                                self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
-                            }
+                            let p_int = self.player.ui(ui, is_playing);
+                            self.handle_video_interaction(
+                                ui.ctx(),
+                                p_int.clicked,
+                                p_int.double_clicked,
+                                p_int.drag_started,
+                                false,
+                                UiLayout::Classic,
+                            );
                         });
 
                     ui.painter().rect_stroke(
@@ -2574,6 +2746,7 @@ impl eframe::App for SparkPlayerApp {
             });
         }
         self.handle_global_keyboard(ui);
+        self.tick_pending_video_click(ui.ctx());
 
         let active_stem = if is_playing {
             self.playlist
@@ -2601,7 +2774,8 @@ impl eframe::App for SparkPlayerApp {
                 .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(0.0))
                 .show(ui, |ui| {
                     let screen_rect = ui.max_rect();
-                    let video_resp = ui.allocate_rect(screen_rect, egui::Sense::click());
+                    let video_resp =
+                        ui.allocate_rect(screen_rect, egui::Sense::click_and_drag());
                     if is_playing {
                         self.player.paint_playback(ui.ctx(), ui.painter(), screen_rect);
                     } else {
@@ -2662,6 +2836,7 @@ impl eframe::App for SparkPlayerApp {
                         self.pl_overlay.last_hovered || top_menu_visible,
                         is_dragging_files,
                         &skip_ranges,
+                        self.skip.bypass_range(),
                         self.skip.active,
                         self.skip.open,
                         skip_preview_dur,
@@ -2671,6 +2846,9 @@ impl eframe::App for SparkPlayerApp {
                     if let Some(new_pos) = outcome.seeked_to {
                         self.mpris
                             .notify_seeked((new_pos.max(0.0) * 1_000_000.0) as i64);
+                    }
+                    if let Some(entry) = outcome.skip_chapter_picked {
+                        self.jump_to_chapter_entry(entry);
                     }
                     if outcome.dropped_on_playlist {
                         let files = std::mem::take(&mut self.explorer.dragged_files);
@@ -2697,13 +2875,18 @@ impl eframe::App for SparkPlayerApp {
                             &mut self.player.is_paused,
                         );
                     }
-                    if outcome.toggle_fullscreen
-                        || (video_resp.double_clicked()
-                            && !menu::is_menu_blocking_clicks()
-                            && !self.skip.open)
-                    {
+                    if outcome.toggle_fullscreen {
                         self.menu.layout = self.fs_return_layout;
                         self.fullscreen.set_mode(ui.ctx(), ViewMode::Normal);
+                    } else {
+                        self.handle_video_interaction(
+                            ui.ctx(),
+                            video_resp.clicked_by(egui::PointerButton::Primary),
+                            video_resp.double_clicked(),
+                            video_resp.drag_started_by(egui::PointerButton::Primary),
+                            true,
+                            self.fs_return_layout,
+                        );
                     }
                     if let Some(seek_pos) = self.skip.ui(
                         ui,
@@ -2776,6 +2959,7 @@ impl eframe::App for SparkPlayerApp {
                 self.mpris
                     .notify_seeked((seek_pos.max(0.0) * 1_000_000.0) as i64);
             }
+            self.paint_video_osd(ui.ctx(), dock_rect);
             osd::paint(
                 ui.ctx(),
                 dock_rect,
@@ -2806,6 +2990,20 @@ impl eframe::App for SparkPlayerApp {
                         ui.max_rect(),
                         is_playing,
                     );
+                    let ov_bg_resp = ui.interact(
+                        ui.max_rect(),
+                        egui::Id::unique("overlay_bg_video"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    self.handle_video_interaction(
+                        ui.ctx(),
+                        ov_bg_resp.clicked_by(egui::PointerButton::Primary),
+                        ov_bg_resp.double_clicked(),
+                        ov_bg_resp.drag_started_by(egui::PointerButton::Primary),
+                        false,
+                        UiLayout::SparkGrid,
+                    );
+                    self.paint_video_osd(ui.ctx(), ui.max_rect());
                     osd::paint(
                         ui.ctx(),
                         ui.max_rect(),
@@ -2932,12 +3130,33 @@ impl eframe::App for SparkPlayerApp {
                             let mut grid_osd_rect = egui::Rect::NOTHING;
                             ui.allocate_ui(Vec2::new(ui.available_width(), video_h), |ui| {
                                 grid_osd_rect = ui.max_rect();
-                                if !self.fs_overlay.active && self.player.ui(ui, is_playing) {
-                                    self.fs_return_layout = UiLayout::SparkGrid;
-                                    self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
+                                if !self.fs_overlay.active {
+                                    let p_int = self.player.ui(ui, is_playing);
+                                    self.handle_video_interaction(
+                                        ui.ctx(),
+                                        p_int.clicked,
+                                        p_int.double_clicked,
+                                        p_int.drag_started,
+                                        false,
+                                        UiLayout::SparkGrid,
+                                    );
+                                } else {
+                                    let (_, ov_resp) = ui.allocate_exact_size(
+                                        ui.available_size(),
+                                        egui::Sense::click_and_drag(),
+                                    );
+                                    self.handle_video_interaction(
+                                        ui.ctx(),
+                                        ov_resp.clicked_by(egui::PointerButton::Primary),
+                                        ov_resp.double_clicked(),
+                                        ov_resp.drag_started_by(egui::PointerButton::Primary),
+                                        false,
+                                        UiLayout::SparkGrid,
+                                    );
                                 }
                             });
                             if !self.fs_overlay.active {
+                                self.paint_video_osd(ui.ctx(), grid_osd_rect);
                                 osd::paint(
                                     ui.ctx(),
                                     grid_osd_rect,
@@ -2988,14 +3207,20 @@ impl eframe::App for SparkPlayerApp {
 
                 ui.scope_builder(egui::UiBuilder::new().max_rect(other_rect), |ui| {
                     ui.set_clip_rect(other_rect);
-                    let clicked = self.other.ui(
+                    let other_skip_ranges = self.skip.effective_ranges(current_path.as_deref());
+                    let (clicked, picked_skip) = self.other.ui(
                         ui,
                         &self.mpv,
                         self.active_pane == ActivePane::Other,
+                        &other_skip_ranges,
+                        self.skip.bypass_range(),
                         &self.lang,
                     );
                     if clicked {
                         self.active_pane = ActivePane::Other;
+                    }
+                    if let Some(entry) = picked_skip {
+                        self.jump_to_chapter_entry(entry);
                     }
                 });
             });
