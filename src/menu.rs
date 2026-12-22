@@ -971,7 +971,11 @@ impl MenuBar {
                             );
                             help_row(ui, "Space", lang.entry("Play / Pause").label);
                             help_row(ui, "F", lang.entry("Cycle 2×2 → Windowed → Fullscreen").label);
-                            help_row(ui, "Esc", lang.entry("Exit Fullscreen").label);
+                            help_row(
+                                ui,
+                                "Esc",
+                                lang.entry("Close Skip editor / dialog / Exit Fullscreen").label,
+                            );
                             help_row(
                                 ui,
                                 "Ctrl + F",
@@ -982,9 +986,14 @@ impl MenuBar {
                                 "← / →",
                                 lang.entry("Seek -/+ (5 to 30 s, accelerates)").label,
                             );
+                            help_row(
+                                ui,
+                                "← / →",
+                                lang.entry("Step frame by frame (Skip editor)").label,
+                            );
                             help_row(ui, "↑ / ↓", lang.entry("Volume ±5% (TV-style bar)").label);
                             help_row(ui, "+ / -", lang.entry("Playback speed ±0.1x").label);
-                            help_row(ui, "0", lang.entry("Reset speed to 1.0x").label);
+                            help_row(ui, "0 / Backspace", lang.entry("Reset speed to 1.0x").label);
                             help_row(ui, "M", lang.entry("Mute / Unmute (MUTE badge)").label);
                             help_row(
                                 ui,
@@ -1028,6 +1037,11 @@ impl MenuBar {
                             );
                             help_row(
                                 ui,
+                                "Ctrl + A",
+                                lang.entry("Select all items (Explorer)").label,
+                            );
+                            help_row(
+                                ui,
                                 "Delete",
                                 lang.entry("Delete selected item(s)").label,
                             );
@@ -1035,6 +1049,11 @@ impl MenuBar {
                                 ui,
                                 "Ctrl + Z",
                                 lang.entry("Undo last playlist removal").label,
+                            );
+                            help_row(
+                                ui,
+                                "Enter / Esc",
+                                lang.entry("Confirm / Cancel (Quit time dialog)").label,
                             );
                             help_row(
                                 ui,
@@ -1055,7 +1074,7 @@ impl MenuBar {
                             );
                             help_doc_item(
                                 ui,
-                                lang.entry("Four layouts are available in the Layout menu: 2×2, Windowed, Overlay, and Fullscreen.").label,
+                                lang.entry("Four layouts are available in Options → Layout: 2×2, Windowed, Overlay, and Fullscreen.").label,
                             );
                             help_doc_item(
                                 ui,
@@ -1118,11 +1137,36 @@ impl MenuBar {
                             );
                             help_doc_item(
                                 ui,
-                                lang.entry("Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video).").label,
+                                lang.entry("Use the timeline bar to scrub, [ In / Out ] on each entry to capture the current frame, and ← / → to step frame by frame.").label,
                             );
                             help_doc_item(
                                 ui,
                                 lang.entry("Skip ranges are shared automatically across similar episodes of the same series.").label,
+                            );
+
+                            ui.add_space(4.0);
+                            ui.separator();
+
+                            help_section_header(
+                                ui,
+                                lang.entry("Options, OSD & Auto-quit").label,
+                                accent_purple(),
+                            );
+                            help_doc_item(
+                                ui,
+                                lang.entry("The Options menu groups Layout, Language, Theme, OSD, and Auto-quit into a single dropdown.").label,
+                            );
+                            help_doc_item(
+                                ui,
+                                lang.entry("OSD displays a TV-style floating clock at top-right (Digital HH:MM or minimalist Analog) and remaining time at top-left, shifted clear of the Playlist drawer in Fullscreen.").label,
+                            );
+                            help_doc_item(
+                                ui,
+                                lang.entry("Auto-quit offers three mutually exclusive modes (End of file, End of playlist, Specific time) that reset on restart. The time picker starts at now + 2 min with press-and-hold ▲ / ▼ arrows.").label,
+                            );
+                            help_doc_item(
+                                ui,
+                                lang.entry("Within 5 minutes of quitting, the analog clock turns red and the digital clock switches to a red MM:SS countdown across all three modes.").label,
                             );
 
                             ui.add_space(4.0);
@@ -1138,6 +1182,9 @@ impl MenuBar {
                                 "MOD/XM/S3M/IT visualizer & spinning CD",
                                 "MPRIS2 integration for Noctalia & playerctl",
                                 "Real-time Spectrum, Waveform & Tuner",
+                                "Automatic sleep/screensaver inhibitor during playback",
+                                "Single-instance warning (Open anyway / Cancel)",
+                                "Background playlist advance, Skip jumps, and Auto-quit",
                             ] {
                                 help_doc_item(ui, lang.entry(feat).label);
                             }

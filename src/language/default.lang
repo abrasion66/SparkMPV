@@ -146,10 +146,10 @@ Set end to current frame = Set end to current frame
 # Help Tabs & Documentation
 Shortcuts = Shortcuts
 Guide = Guide
-Exit Fullscreen = Exit Fullscreen
+Close Skip editor / dialog / Exit Fullscreen = Close Skip editor / dialog / Exit Fullscreen
 Drag files onto Playlist tab or button = Drag files onto Playlist tab or button
 Layouts & Fullscreen = Layouts & Fullscreen
-Four layouts are available in the Layout menu: 2×2, Windowed, Overlay, and Fullscreen. = Four layouts are available in the Layout menu: 2×2, Windowed, Overlay, and Fullscreen.
+Four layouts are available in Options → Layout: 2×2, Windowed, Overlay, and Fullscreen. = Four layouts are available in Options → Layout: 2×2, Windowed, Overlay, and Fullscreen.
 Cycle 2×2 → Windowed → Fullscreen = Cycle 2×2 → Windowed → Fullscreen
 Double-click toggles Fullscreen and returns to your starting view (2×2 or Windowed). Only F cycles 2×2 → Windowed → Fullscreen → 2×2. = Double-click toggles Fullscreen and returns to your starting view (2×2 or Windowed). Only F cycles 2×2 → Windowed → Fullscreen → 2×2.
 In Fullscreen, move the mouse to the top edge to reveal the menu bar and to the bottom edge for playback controls. = In Fullscreen, move the mouse to the top edge to reveal the menu bar and to the bottom edge for playback controls.
@@ -162,7 +162,7 @@ Toggle the Shuffle / Sequential radio button next to Similar in the playlist hea
 When Shuffle is active, the next randomly chosen track blinks its number in orange so you know what plays next. = When Shuffle is active, the next randomly chosen track blinks its number in orange so you know what plays next.
 Skip Ranges (Intros & Outros) = Skip Ranges (Intros & Outros)
 Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video. = Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video.
-Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video). = Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video).
+Use the timeline bar to scrub, [ In / Out ] on each entry to capture the current frame, and ← / → to step frame by frame. = Use the timeline bar to scrub, [ In / Out ] on each entry to capture the current frame, and ← / → to step frame by frame.
 Skip ranges are shared automatically across similar episodes of the same series. = Skip ranges are shared automatically across similar episodes of the same series.
 
 # OSD Menu
@@ -188,3 +188,17 @@ Open anyway = Open anyway
 Cancel = Cancel
 OK = OK
 Set quit time = Set quit time
+
+# Extended Help & Guide
+Step frame by frame (Skip editor) = Step frame by frame (Skip editor)
+Select all items (Explorer) = Select all items (Explorer)
+Confirm / Cancel (Quit time dialog) = Confirm / Cancel (Quit time dialog)
+Drop files onto Playlist tab or button = Drop files onto Playlist tab or button
+Options, OSD & Auto-quit = Options, OSD & Auto-quit
+The Options menu groups Layout, Language, Theme, OSD, and Auto-quit into a single dropdown. = The Options menu groups Layout, Language, Theme, OSD, and Auto-quit into a single dropdown.
+OSD displays a TV-style floating clock at top-right (Digital HH:MM or minimalist Analog) and remaining time at top-left, shifted clear of the Playlist drawer in Fullscreen. = OSD displays a TV-style floating clock at top-right (Digital HH:MM or minimalist Analog) and remaining time at top-left, shifted clear of the Playlist drawer in Fullscreen.
+Auto-quit offers three mutually exclusive modes (End of file, End of playlist, Specific time) that reset on restart. The time picker starts at now + 2 min with press-and-hold ▲ / ▼ arrows. = Auto-quit offers three mutually exclusive modes (End of file, End of playlist, Specific time) that reset on restart. The time picker starts at now + 2 min with press-and-hold ▲ / ▼ arrows.
+Within 5 minutes of quitting, the analog clock turns red and the digital clock switches to a red MM:SS countdown across all three modes. = Within 5 minutes of quitting, the analog clock turns red and the digital clock switches to a red MM:SS countdown across all three modes.
+Automatic sleep/screensaver inhibitor during playback = Automatic sleep/screensaver inhibitor during playback
+Single-instance warning (Open anyway / Cancel) = Single-instance warning (Open anyway / Cancel)
+Background playlist advance, Skip jumps, and Auto-quit = Background playlist advance, Skip jumps, and Auto-quit

@@ -146,10 +146,10 @@ Set end to current frame = Fijar fin en el fotograma actual
 # Pestañas de ayuda y documentación
 Shortcuts = Atajos
 Guide = Guía
-Exit Fullscreen = Salir de pantalla completa
+Close Skip editor / dialog / Exit Fullscreen = Cerrar editor Skip / diálogo / Salir de pantalla completa
 Drag files onto Playlist tab or button = Arrastrar archivos a la pestaña o botón Lista
 Layouts & Fullscreen = Diseños y pantalla completa
-Four layouts are available in the Layout menu: 2×2, Windowed, Overlay, and Fullscreen. = Hay cuatro diseños disponibles en el menú Diseño: 2×2, Ventana, Superposición y Pantalla completa.
+Four layouts are available in Options → Layout: 2×2, Windowed, Overlay, and Fullscreen. = Hay cuatro diseños disponibles en Opciones → Diseño: 2×2, Ventana, Superposición y Pantalla completa.
 Cycle 2×2 → Windowed → Fullscreen = Alternar 2×2 → Ventana → Pantalla completa
 Double-click toggles Fullscreen and returns to your starting view (2×2 or Windowed). Only F cycles 2×2 → Windowed → Fullscreen → 2×2. = Doble clic alterna Pantalla completa y vuelve a tu vista inicial (2×2 o Ventana). Solo F recorre 2×2 → Ventana → Pantalla completa → 2×2.
 In Fullscreen, move the mouse to the top edge to reveal the menu bar and to the bottom edge for playback controls. = En pantalla completa, mueve el ratón al borde superior para mostrar el menú y al borde inferior para los controles.
@@ -162,7 +162,7 @@ Toggle the Shuffle / Sequential radio button next to Similar in the playlist hea
 When Shuffle is active, the next randomly chosen track blinks its number in orange so you know what plays next. = Cuando Aleatorio está activo, el número de la siguiente pista elegida parpadea en naranja.
 Skip Ranges (Intros & Outros) = Rangos Skip (intros y finales)
 Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video. = Pulsa Skip a la izquierda de Capítulos para pausar y abrir el editor en la parte inferior del vídeo.
-Drag directly across the bar to create a range, or use [ In (to end), Out ] (from start), or + Add range (full video). = Arrastra sobre la barra para crear un rango, o usa [ Inicio (hasta el fin), Fin ] (desde 00:00) o + Añadir rango (todo el vídeo).
+Use the timeline bar to scrub, [ In / Out ] on each entry to capture the current frame, and ← / → to step frame by frame. = Usa la barra para moverte, [ In / Out ] en cada entrada para capturar el fotograma actual y ← / → para avanzar fotograma a fotograma.
 Skip ranges are shared automatically across similar episodes of the same series. = Los rangos Skip se comparten automáticamente entre los episodios similares de la misma serie.
 
 # Menú OSD
@@ -188,3 +188,17 @@ Open anyway = Abrir de todos modos
 Cancel = Cancelar
 OK = OK
 Set quit time = Definir hora de cierre
+
+# Ayuda y guía ampliadas
+Step frame by frame (Skip editor) = Fotograma a fotograma (editor Skip)
+Select all items (Explorer) = Seleccionar todo (Explorador)
+Confirm / Cancel (Quit time dialog) = Confirmar / Cancelar (diálogo de hora)
+Drop files onto Playlist tab or button = Soltar archivos en la pestaña o botón Lista
+Options, OSD & Auto-quit = Opciones, OSD y Cierre automático
+The Options menu groups Layout, Language, Theme, OSD, and Auto-quit into a single dropdown. = El menú Opciones agrupa Diseño, Idioma, Tema, OSD y Cierre automático en un solo desplegable.
+OSD displays a TV-style floating clock at top-right (Digital HH:MM or minimalist Analog) and remaining time at top-left, shifted clear of the Playlist drawer in Fullscreen. = El OSD muestra un reloj estilo TV arriba a la derecha (Digital HH:MM o Analógico minimalista) y el tiempo restante arriba a la izquierda, desplazado de la lista en pantalla completa.
+Auto-quit offers three mutually exclusive modes (End of file, End of playlist, Specific time) that reset on restart. The time picker starts at now + 2 min with press-and-hold ▲ / ▼ arrows. = El cierre automático ofrece tres modos exclusivos (Final del archivo, Final de la lista, Hora concreta) que se reinician al cerrar. El selector empieza en hora + 2 min con flechas ▲ / ▼ continuas.
+Within 5 minutes of quitting, the analog clock turns red and the digital clock switches to a red MM:SS countdown across all three modes. = A menos de 5 minutos del cierre, el reloj analógico se pone en rojo y el digital cambia a una cuenta atrás roja MM:SS en los tres modos.
+Automatic sleep/screensaver inhibitor during playback = Inhibidor automático de suspensión/salvapantallas durante la reproducción
+Single-instance warning (Open anyway / Cancel) = Aviso de instancia única (Abrir de todos modos / Cancelar)
+Background playlist advance, Skip jumps, and Auto-quit = Avance de lista, saltos Skip y cierre automático en segundo plano
