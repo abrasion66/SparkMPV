@@ -9,6 +9,8 @@ mod explorer;
 mod fullscreen;
 mod fullscreen_control;
 mod fullscreen_overlay;
+mod inhibit;
+mod instance;
 mod lang;
 mod library;
 mod menu;
@@ -98,8 +100,73 @@ struct BgPlaylistState {
     last_switch_at: std::time::Instant,
     pending_advance: Option<(usize, PathBuf)>,
     pending_stop: bool,
+    pending_quit: bool,
+    quit_at_file_end: bool,
+    quit_at_playlist_end: bool,
+    quit_at_time: Option<(u8, u8)>,
+    quit_skip_min: Option<(i32, i32)>,
     cleared_paths: Vec<PathBuf>,
     shutdown: bool,
+}
+
+enum BgTrackEnd {
+    Load(PathBuf),
+    Stop,
+    Quit,
+}
+
+fn bg_finish_track(state: &mut BgPlaylistState, cur_idx: usize) -> BgTrackEnd {
+    if let Some(finished) = state
+        .current_path
+        .clone()
+        .or_else(|| state.items.get(cur_idx).cloned())
+    {
+        state.cleared_paths.push(finished);
+    }
+    state.skip_ranges.clear();
+    state.last_skip_at = None;
+
+    if state.quit_at_file_end {
+        state.current_index = None;
+        state.current_path = None;
+        state.next_index = None;
+        state.pending_advance = None;
+        state.pending_stop = false;
+        state.pending_quit = true;
+        state.last_switch_at = std::time::Instant::now();
+        return BgTrackEnd::Quit;
+    }
+
+    if let Some(next_idx) =
+        bg_pick_next_index(state.items.len(), cur_idx, state.shuffle, state.next_index)
+    {
+        let next_path = state.items[next_idx].clone();
+        let following = bg_pick_next_index(state.items.len(), next_idx, state.shuffle, None);
+        state.current_index = Some(next_idx);
+        state.current_path = Some(next_path.clone());
+        state.next_index = following;
+        state.pending_advance = Some((next_idx, next_path.clone()));
+        state.pending_stop = false;
+        state.last_switch_at = std::time::Instant::now();
+        BgTrackEnd::Load(next_path)
+    } else if state.quit_at_playlist_end {
+        state.current_index = None;
+        state.current_path = None;
+        state.next_index = None;
+        state.pending_advance = None;
+        state.pending_stop = false;
+        state.pending_quit = true;
+        state.last_switch_at = std::time::Instant::now();
+        BgTrackEnd::Quit
+    } else {
+        state.current_index = None;
+        state.current_path = None;
+        state.next_index = None;
+        state.pending_advance = None;
+        state.pending_stop = true;
+        state.last_switch_at = std::time::Instant::now();
+        BgTrackEnd::Stop
+    }
 }
 
 fn bg_items_hash(items: &[PathBuf]) -> u64 {
@@ -140,6 +207,8 @@ fn bg_pick_next_index(
 
 pub struct SparkPlayerApp {
     mpv: Arc<Mpv>,
+    inhibitor: Arc<inhibit::Inhibitor>,
+    _instance_lock: Option<instance::InstanceLock>,
     bg_playlist: Arc<std::sync::Mutex<BgPlaylistState>>,
     config: AppConfig,
     lang: LangManager,
@@ -171,10 +240,28 @@ pub struct SparkPlayerApp {
 }
 
 impl SparkPlayerApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, cli: CliArgs) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        cli: CliArgs,
+        instance_lock: Option<instance::InstanceLock>,
+    ) -> Self {
+        Self::new_from_parts(
+            cc.get_proc_address.clone(),
+            cc.egui_ctx.clone(),
+            cli,
+            instance_lock,
+        )
+    }
+
+    pub fn new_from_parts(
+        get_proc_address: Option<player::GetProcAddrArc>,
+        egui_ctx: egui::Context,
+        cli: CliArgs,
+        instance_lock: Option<instance::InstanceLock>,
+    ) -> Self {
         let config = AppConfig::load();
         set_active_theme(&config.theme);
-        setup_theme(&cc.egui_ctx);
+        setup_theme(&egui_ctx);
         let lang = LangManager::new(&config.language);
 
         let mpv = Mpv::with_initializer(|init| {
@@ -190,7 +277,7 @@ impl SparkPlayerApp {
         let controls = ControlsPane::new();
         let _ = mpv.set_property("volume", controls.volume as i64);
 
-        let player = PlayerPane::new(cc, Arc::clone(&mpv));
+        let player = PlayerPane::new_from_parts(get_proc_address, egui_ctx.clone(), Arc::clone(&mpv));
         let start_dir = cli
             .initial_dir
             .clone()
@@ -215,6 +302,7 @@ impl SparkPlayerApp {
         let initial_layout = menu.layout;
 
         let init_items_hash = bg_items_hash(&playlist.items);
+        let inhibitor = Arc::new(inhibit::Inhibitor::start());
         let bg_playlist = Arc::new(std::sync::Mutex::new(BgPlaylistState {
             items: playlist.items.clone(),
             items_hash: init_items_hash,
@@ -229,31 +317,59 @@ impl SparkPlayerApp {
             last_switch_at: std::time::Instant::now(),
             pending_advance: None,
             pending_stop: false,
+            pending_quit: false,
+            quit_at_file_end: false,
+            quit_at_playlist_end: false,
+            quit_at_time: None,
+            quit_skip_min: None,
             cleared_paths: Vec::new(),
             shutdown: false,
         }));
 
         {
             let mpv_bg = Arc::clone(&mpv);
+            let inhib_bg = Arc::clone(&inhibitor);
             let bg_state = Arc::clone(&bg_playlist);
-            let ctx_bg = cc.egui_ctx.clone();
+            let ctx_bg = egui_ctx.clone();
             std::thread::spawn(move || {
                 enum BgAction {
                     None,
                     Seek(f64),
                     Load(PathBuf),
                     Stop,
+                    Quit,
                 }
 
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(250));
-                    let (check_skip, can_check) = {
-                        let Ok(state) = bg_state.lock() else {
+
+                    // Keep screensaver/sleep inhibited strictly while actively playing (unpaused).
+                    let idle = mpv_bg.get_property::<bool>("idle-active").unwrap_or(true);
+                    let eof_now = mpv_bg.get_property::<bool>("eof-reached").unwrap_or(false);
+                    let paused_now = mpv_bg.get_property::<bool>("pause").unwrap_or(true);
+                    inhib_bg.set_active(!idle && !eof_now && !paused_now);
+
+                    let now_hm = osd::local_hour_min();
+                    let (check_skip, can_check, timer_hit) = {
+                        let Ok(mut state) = bg_state.lock() else {
                             break;
                         };
                         if state.shutdown {
                             break;
                         }
+                        if state.quit_skip_min.is_some_and(|sm| sm != now_hm) {
+                            state.quit_skip_min = None;
+                        }
+                        let hit = if let Some((th, tm)) = state.quit_at_time
+                            && state.quit_skip_min.is_none()
+                            && now_hm == (th as i32, tm as i32)
+                        {
+                            state.quit_at_time = None;
+                            state.pending_quit = true;
+                            true
+                        } else {
+                            false
+                        };
                         let ready = state.current_index.is_some()
                             && state.last_switch_at.elapsed().as_millis() >= 600;
                         let cs = ready
@@ -262,8 +378,24 @@ impl SparkPlayerApp {
                             && state
                                 .last_skip_at
                                 .is_none_or(|t| t.elapsed().as_millis() >= 1500);
-                        (cs, ready)
+                        (cs, ready, hit)
                     };
+
+                    if timer_hit {
+                        inhib_bg.set_active(false);
+                        let _ = mpv_bg.command("stop", &[]);
+                        let _ = mpv_bg.set_property("start", "none");
+                        let _ = mpv_bg.set_property("pause", false);
+                        ctx_bg.send_viewport_cmd(egui::ViewportCommand::Close);
+                        ctx_bg.request_repaint();
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        let still_alive = bg_state.lock().map(|s| !s.shutdown).unwrap_or(false);
+                        if still_alive {
+                            std::process::exit(0);
+                        }
+                        break;
+                    }
+
                     if !can_check {
                         continue;
                     }
@@ -299,45 +431,11 @@ impl SparkPlayerApp {
                             }
                         }
 
-                        if let Some(finished) = state
-                            .current_path
-                            .clone()
-                            .or_else(|| state.items.get(cur_idx).cloned())
-                        {
-                            state.cleared_paths.push(finished);
-                        }
-                        state.skip_ranges.clear();
-                        state.last_skip_at = None;
-
-                        if let Some(next_idx) = bg_pick_next_index(
-                            state.items.len(),
-                            cur_idx,
-                            state.shuffle,
-                            state.next_index,
-                        ) {
-                            let next_path = state.items[next_idx].clone();
-                            let following = bg_pick_next_index(
-                                state.items.len(),
-                                next_idx,
-                                state.shuffle,
-                                None,
-                            );
-                            state.current_index = Some(next_idx);
-                            state.current_path = Some(next_path.clone());
-                            state.next_index = following;
-                            state.pending_advance = Some((next_idx, next_path.clone()));
-                            state.pending_stop = false;
-                            state.last_switch_at = std::time::Instant::now();
-                            bg_action = BgAction::Load(next_path);
-                        } else {
-                            state.current_index = None;
-                            state.current_path = None;
-                            state.next_index = None;
-                            state.pending_advance = None;
-                            state.pending_stop = true;
-                            state.last_switch_at = std::time::Instant::now();
-                            bg_action = BgAction::Stop;
-                        }
+                        bg_action = match bg_finish_track(&mut state, cur_idx) {
+                            BgTrackEnd::Load(p) => BgAction::Load(p),
+                            BgTrackEnd::Stop => BgAction::Stop,
+                            BgTrackEnd::Quit => BgAction::Quit,
+                        };
                     } else if check_skip {
                         let paused = mpv_bg.get_property::<bool>("pause").unwrap_or(true);
                         if !paused {
@@ -379,45 +477,11 @@ impl SparkPlayerApp {
                                     .find(|&&(s, e)| pos >= s && pos < e - 0.15)
                                 {
                                     if end_t >= dur - 0.1 {
-                                        if let Some(finished) = state
-                                            .current_path
-                                            .clone()
-                                            .or_else(|| state.items.get(cur_idx).cloned())
-                                        {
-                                            state.cleared_paths.push(finished);
-                                        }
-                                        state.skip_ranges.clear();
-                                        state.last_skip_at = None;
-                                        if let Some(next_idx) = bg_pick_next_index(
-                                            state.items.len(),
-                                            cur_idx,
-                                            state.shuffle,
-                                            state.next_index,
-                                        ) {
-                                            let next_path = state.items[next_idx].clone();
-                                            let following = bg_pick_next_index(
-                                                state.items.len(),
-                                                next_idx,
-                                                state.shuffle,
-                                                None,
-                                            );
-                                            state.current_index = Some(next_idx);
-                                            state.current_path = Some(next_path.clone());
-                                            state.next_index = following;
-                                            state.pending_advance =
-                                                Some((next_idx, next_path.clone()));
-                                            state.pending_stop = false;
-                                            state.last_switch_at = std::time::Instant::now();
-                                            bg_action = BgAction::Load(next_path);
-                                        } else {
-                                            state.current_index = None;
-                                            state.current_path = None;
-                                            state.next_index = None;
-                                            state.pending_advance = None;
-                                            state.pending_stop = true;
-                                            state.last_switch_at = std::time::Instant::now();
-                                            bg_action = BgAction::Stop;
-                                        }
+                                        bg_action = match bg_finish_track(&mut state, cur_idx) {
+                                            BgTrackEnd::Load(p) => BgAction::Load(p),
+                                            BgTrackEnd::Stop => BgAction::Stop,
+                                            BgTrackEnd::Quit => BgAction::Quit,
+                                        };
                                     } else {
                                         state.last_skip_at = Some(std::time::Instant::now());
                                         state.pending_skip_osd = true;
@@ -437,6 +501,7 @@ impl SparkPlayerApp {
                             ctx_bg.request_repaint();
                         }
                         BgAction::Load(next_path) => {
+                            inhib_bg.set_active(true);
                             let _ = mpv_bg.set_property("start", "none");
                             let _ = mpv_bg.command(
                                 "loadfile",
@@ -446,10 +511,25 @@ impl SparkPlayerApp {
                             ctx_bg.request_repaint();
                         }
                         BgAction::Stop => {
+                            inhib_bg.set_active(false);
                             let _ = mpv_bg.command("stop", &[]);
                             let _ = mpv_bg.set_property("start", "none");
                             let _ = mpv_bg.set_property("pause", false);
                             ctx_bg.request_repaint();
+                        }
+                        BgAction::Quit => {
+                            inhib_bg.set_active(false);
+                            let _ = mpv_bg.command("stop", &[]);
+                            let _ = mpv_bg.set_property("start", "none");
+                            let _ = mpv_bg.set_property("pause", false);
+                            ctx_bg.send_viewport_cmd(egui::ViewportCommand::Close);
+                            ctx_bg.request_repaint();
+                            std::thread::sleep(std::time::Duration::from_millis(600));
+                            let still_alive = bg_state.lock().map(|s| !s.shutdown).unwrap_or(false);
+                            if still_alive {
+                                std::process::exit(0);
+                            }
+                            break;
                         }
                         BgAction::None => {}
                     }
@@ -459,6 +539,8 @@ impl SparkPlayerApp {
 
         let mut app = Self {
             mpv,
+            inhibitor,
+            _instance_lock: instance_lock,
             bg_playlist,
             config,
             lang,
@@ -1142,13 +1224,22 @@ impl SparkPlayerApp {
         } else {
             Vec::new()
         };
+        let quit_time = self
+            .menu
+            .auto_quit
+            .quit_target()
+            .map(|qt| (qt.hour, qt.minute));
         let changed = reset_switch_timer
             || state.items_hash != hash
             || state.current_index != cur_idx
             || state.shuffle != self.playlist.shuffle
             || state.next_index != next_idx
             || state.skip_active != eff_skip_active
-            || state.skip_ranges != eff_ranges;
+            || state.skip_ranges != eff_ranges
+            || state.quit_at_file_end != self.menu.auto_quit.at_file_end
+            || state.quit_at_playlist_end != self.menu.auto_quit.at_playlist_end
+            || state.quit_at_time != quit_time
+            || state.quit_skip_min != self.menu.auto_quit.skip_current_min;
         if !changed {
             return;
         }
@@ -1162,6 +1253,10 @@ impl SparkPlayerApp {
         state.next_index = next_idx;
         state.skip_active = eff_skip_active;
         state.skip_ranges = eff_ranges;
+        state.quit_at_file_end = self.menu.auto_quit.at_file_end;
+        state.quit_at_playlist_end = self.menu.auto_quit.at_playlist_end;
+        state.quit_at_time = quit_time;
+        state.quit_skip_min = self.menu.auto_quit.skip_current_min;
         if reset_switch_timer {
             state.pending_advance = None;
             state.pending_stop = false;
@@ -1171,17 +1266,35 @@ impl SparkPlayerApp {
         }
     }
 
-    fn sync_bg_playlist_state(&mut self) {
-        let (cleared, pending_adv, pending_stop, pending_skip_osd, bg_next) = {
+    fn sync_bg_playlist_state(&mut self) -> bool {
+        let now_hm = osd::local_hour_min();
+        if self
+            .menu
+            .auto_quit
+            .skip_current_min
+            .is_some_and(|sm| sm != now_hm)
+        {
+            self.menu.auto_quit.skip_current_min = None;
+        }
+
+        let (cleared, pending_adv, pending_stop, pending_quit, pending_skip_osd, bg_next) = {
             let Ok(mut state) = self.bg_playlist.lock() else {
-                return;
+                return false;
             };
             let cleared = std::mem::take(&mut state.cleared_paths);
             let pending_adv = state.pending_advance.take();
             let pending_stop = std::mem::take(&mut state.pending_stop);
+            let pending_quit = std::mem::take(&mut state.pending_quit);
             let pending_skip_osd = std::mem::take(&mut state.pending_skip_osd);
             let bg_next = state.next_index;
-            (cleared, pending_adv, pending_stop, pending_skip_osd, bg_next)
+            (
+                cleared,
+                pending_adv,
+                pending_stop,
+                pending_quit,
+                pending_skip_osd,
+                bg_next,
+            )
         };
 
         for p in cleared {
@@ -1190,6 +1303,17 @@ impl SparkPlayerApp {
             if real != p {
                 self.config.clear_timestamp(&real);
             }
+        }
+
+        if pending_quit {
+            self.inhibitor.set_active(false);
+            self.playlist.current_index = None;
+            self.player.is_paused = false;
+            self.pending_seek = None;
+            self.pending_start_reset = None;
+            self.skip.cancel_scan();
+            self.skip.reset_skip_guard();
+            return true;
         }
 
         if pending_skip_osd {
@@ -1236,10 +1360,70 @@ impl SparkPlayerApp {
         }
 
         self.push_bg_playlist_state(false);
+        false
     }
 
-    fn sync_playback_state(&mut self) {
-        self.sync_bg_playlist_state();
+    fn auto_quit_extra_secs(&self, is_playing: bool) -> Option<i32> {
+        if !is_playing
+            || (!self.menu.auto_quit.at_file_end && !self.menu.auto_quit.at_playlist_end)
+        {
+            return None;
+        }
+        let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
+        if dur <= 0.0 {
+            return None;
+        }
+        let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+        let cur_rem = (dur - pos).max(0.0);
+
+        let mut best: Option<f64> = None;
+        if self.menu.auto_quit.at_file_end {
+            best = Some(cur_rem);
+        }
+        if self.menu.auto_quit.at_playlist_end {
+            let pl_rem = match self.playlist.current_index {
+                None => Some(cur_rem),
+                Some(_) if self.playlist.shuffle => {
+                    (self.playlist.items.len() <= 1).then_some(cur_rem)
+                }
+                Some(idx) => {
+                    if idx + 1 >= self.playlist.items.len() {
+                        Some(cur_rem)
+                    } else {
+                        let mut sum = cur_rem;
+                        let mut all_known = true;
+                        for p in &self.playlist.items[idx + 1..] {
+                            if let Some(ts) = self.config.get_timestamp(p)
+                                && ts.duration > 0.5
+                            {
+                                sum += ts.duration;
+                            } else {
+                                all_known = false;
+                                break;
+                            }
+                        }
+                        all_known.then_some(sum)
+                    }
+                }
+            };
+            if let Some(r) = pl_rem {
+                best = Some(best.map_or(r, |b| b.min(r)));
+            }
+        }
+        best.map(|s| s.ceil() as i32)
+    }
+
+    fn quit_app(&mut self, ctx: &egui::Context) {
+        self.inhibitor.set_active(false);
+        let _ = self.mpv.command("stop", &[]);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    fn sync_playback_state(&mut self, ctx: &egui::Context) {
+        if self.sync_bg_playlist_state() {
+            self.quit_app(ctx);
+            return;
+        }
         let cur_bg_path = self.current_media_path();
         let raw_mpv_path = self.mpv.get_property::<String>("path").unwrap_or_default();
         let switching_file = self.pending_start_reset.as_ref().is_some_and(|(tp, t)| {
@@ -1319,8 +1503,12 @@ impl SparkPlayerApp {
                 if let Some(path) = self.playlist.items.get(idx).cloned() {
                     self.config.clear_timestamp(&path);
                 }
-                if let Some(next_idx) = self.playlist.pick_next_index(idx) {
+                if self.menu.auto_quit.at_file_end {
+                    self.quit_app(ctx);
+                } else if let Some(next_idx) = self.playlist.pick_next_index(idx) {
                     self.play_index_impl(next_idx, false);
+                } else if self.menu.auto_quit.at_playlist_end {
+                    self.quit_app(ctx);
                 } else {
                     self.stop_playback();
                 }
@@ -1340,8 +1528,12 @@ impl SparkPlayerApp {
                     {
                         if target >= dur - 0.1 {
                             self.config.clear_timestamp(&path);
-                            if let Some(next_idx) = self.playlist.pick_next_index(idx) {
+                            if self.menu.auto_quit.at_file_end {
+                                self.quit_app(ctx);
+                            } else if let Some(next_idx) = self.playlist.pick_next_index(idx) {
                                 self.play_index_impl(next_idx, false);
+                            } else if self.menu.auto_quit.at_playlist_end {
+                                self.quit_app(ctx);
                             } else {
                                 self.stop_playback();
                             }
@@ -1374,7 +1566,11 @@ impl SparkPlayerApp {
                     .unwrap_or(false);
                 if eof {
                     self.config.clear_timestamp(&path);
-                    self.stop_playback();
+                    if self.menu.auto_quit.at_file_end || self.menu.auto_quit.at_playlist_end {
+                        self.quit_app(ctx);
+                    } else {
+                        self.stop_playback();
+                    }
                     return;
                 }
                 let mpv_paused = self
@@ -1389,7 +1585,13 @@ impl SparkPlayerApp {
                     {
                         if target >= dur - 0.1 {
                             self.config.clear_timestamp(&path);
-                            self.stop_playback();
+                            if self.menu.auto_quit.at_file_end
+                                || self.menu.auto_quit.at_playlist_end
+                            {
+                                self.quit_app(ctx);
+                            } else {
+                                self.stop_playback();
+                            }
                             return;
                         }
                         self.seek_exact(target);
@@ -2322,7 +2524,8 @@ impl SparkPlayerApp {
 
 impl Drop for SparkPlayerApp {
     fn drop(&mut self) {
-        self.sync_bg_playlist_state();
+        self.inhibitor.set_active(false);
+        let _ = self.sync_bg_playlist_state();
         if let Ok(mut state) = self.bg_playlist.lock() {
             state.shutdown = true;
         }
@@ -2347,7 +2550,7 @@ impl eframe::App for SparkPlayerApp {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(400));
         }
-        self.sync_playback_state();
+        self.sync_playback_state(ui.ctx());
         self.handle_mpris_commands(ui);
         self.sync_mpris(ui.ctx());
 
@@ -2536,6 +2739,8 @@ impl eframe::App for SparkPlayerApp {
                         &self.config,
                         is_playing,
                         osd_top,
+                        self.menu.auto_quit.quit_target(),
+                        self.auto_quit_extra_secs(is_playing),
                     );
                 });
             if let Some(menu_action) = fs_menu_action {
@@ -2578,6 +2783,8 @@ impl eframe::App for SparkPlayerApp {
                 &self.config,
                 is_playing,
                 10.0,
+                self.menu.auto_quit.quit_target(),
+                self.auto_quit_extra_secs(is_playing),
             );
             return;
         }
@@ -2606,6 +2813,8 @@ impl eframe::App for SparkPlayerApp {
                         &self.config,
                         is_playing,
                         10.0,
+                        self.menu.auto_quit.quit_target(),
+                        self.auto_quit_extra_secs(is_playing),
                     );
                 }
 
@@ -2736,6 +2945,8 @@ impl eframe::App for SparkPlayerApp {
                                     &self.config,
                                     is_playing,
                                     6.0,
+                                    self.menu.auto_quit.quit_target(),
+                                    self.auto_quit_extra_secs(is_playing),
                                 );
                             }
 
@@ -2943,6 +3154,100 @@ fn parse_cli_args() -> CliArgs {
     }
 }
 
+enum AppShell {
+    ConfirmInstance {
+        cli: Option<CliArgs>,
+        lang: LangManager,
+        gpa: Option<player::GetProcAddrArc>,
+    },
+    Running(Box<SparkPlayerApp>),
+}
+
+impl eframe::App for AppShell {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let mut launch_now = false;
+        match self {
+            AppShell::Running(app) => {
+                app.ui(ui, frame);
+                return;
+            }
+            AppShell::ConfirmInstance { lang, .. } => {
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::new()
+                            .fill(bg_panel())
+                            .inner_margin(Vec2::new(24.0, 20.0)),
+                    )
+                    .show(ui, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "⚠ {}",
+                                    lang.entry("Instance already running").label
+                                ))
+                                .size(17.0)
+                                .color(accent_orange())
+                                .strong(),
+                            );
+                            ui.add_space(10.0);
+                            ui.label(
+                                egui::RichText::new(lang.entry("Another instance warning").label)
+                                    .size(13.0)
+                                    .color(text_main()),
+                            );
+                            ui.add_space(18.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space((ui.available_width() - 256.0).max(0.0) * 0.5);
+                                if ui
+                                    .add_sized(
+                                        [116.0, 32.0],
+                                        egui::Button::new(lang.entry("Cancel").label),
+                                    )
+                                    .clicked()
+                                {
+                                    ui.ctx()
+                                        .send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                                ui.add_space(16.0);
+                                if ui
+                                    .add_sized(
+                                        [124.0, 32.0],
+                                        egui::Button::new(
+                                            egui::RichText::new(
+                                                lang.entry("Open anyway").label,
+                                            )
+                                            .color(accent_orange())
+                                            .strong(),
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    launch_now = true;
+                                }
+                            });
+                        });
+                    });
+            }
+        }
+
+        if launch_now
+            && let AppShell::ConfirmInstance { cli, gpa, .. } = self
+            && let Some(cli) = cli.take()
+        {
+            let gpa_owned = gpa.take();
+            let lock = instance::acquire();
+            let ctx = ui.ctx().clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(840.0, 520.0)));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(1280.0, 760.0)));
+            *self = AppShell::Running(Box::new(SparkPlayerApp::new_from_parts(
+                gpa_owned, ctx, cli, lock,
+            )));
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
 fn main() -> eframe::Result {
     let cli = parse_cli_args();
     if cli.show_help {
@@ -2958,10 +3263,17 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    let already_running = instance::has_running_instance();
+    let (init_size, min_size) = if already_running {
+        ([460.0, 195.0], [380.0, 165.0])
+    } else {
+        ([1280.0, 760.0], [840.0, 520.0])
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 760.0])
-            .with_min_inner_size([840.0, 520.0])
+            .with_inner_size(init_size)
+            .with_min_inner_size(min_size)
             .with_title("SPARK-MPV"),
         renderer: eframe::Renderer::Glow,
         multisampling: 0,
@@ -2971,6 +3283,23 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "SPARK-MPV",
         options,
-        Box::new(move |cc| Ok(Box::new(SparkPlayerApp::new(cc, cli)))),
+        Box::new(move |cc| {
+            if already_running {
+                let config = AppConfig::load();
+                set_active_theme(&config.theme);
+                setup_theme(&cc.egui_ctx);
+                let lang = LangManager::new(&config.language);
+                Ok(Box::new(AppShell::ConfirmInstance {
+                    cli: Some(cli),
+                    lang,
+                    gpa: cc.get_proc_address.clone(),
+                }))
+            } else {
+                let lock = instance::acquire();
+                Ok(Box::new(AppShell::Running(Box::new(
+                    SparkPlayerApp::new(cc, cli, lock),
+                ))))
+            }
+        }),
     )
 }

@@ -172,3 +172,19 @@ Show remaining time = Mostrar el tiempo restante
 Clock style = Estilo de reloj
 Digital = Digital
 Analog = Analógico
+
+# Opciones y cierre automático
+Options = Opciones
+Auto-quit = Cierre automático
+End of file = Final del archivo
+End of playlist = Final de la lista
+Specific time = Hora concreta
+Quit time = Hora de cierre
+
+# Instancia única y diálogo de hora
+Instance already running = SparkMPV ya está en ejecución
+Another instance warning = Ya hay otra instancia de SparkMPV abierta. ¿Deseas abrir una nueva de todos modos?
+Open anyway = Abrir de todos modos
+Cancel = Cancelar
+OK = OK
+Set quit time = Definir hora de cierre

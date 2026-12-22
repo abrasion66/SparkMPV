@@ -172,3 +172,19 @@ Show remaining time = Show remaining time
 Clock style = Clock style
 Digital = Digital
 Analog = Analog
+
+# Options & Auto-quit
+Options = Options
+Auto-quit = Auto-quit
+End of file = End of file
+End of playlist = End of playlist
+Specific time = Specific time
+Quit time = Quit time
+
+# Single instance & Quit-time dialog
+Instance already running = SparkMPV is already running
+Another instance warning = Another instance of SparkMPV is already open. Do you want to launch a new one anyway?
+Open anyway = Open anyway
+Cancel = Cancel
+OK = OK
+Set quit time = Set quit time

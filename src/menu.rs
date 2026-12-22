@@ -90,6 +90,100 @@ pub enum MenuAction {
     SetFullscreen,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct AutoQuit {
+    pub at_file_end: bool,
+    pub at_playlist_end: bool,
+    pub at_time: bool,
+    pub hour: u8,
+    pub minute: u8,
+    /// When set, ignores the current minute so arming the timer never closes immediately.
+    pub skip_current_min: Option<(i32, i32)>,
+    /// Modal dialog state for entering the quit time (never saved to disk).
+    pub show_time_dialog: bool,
+    edit_digits: [u8; 4],
+    edit_from_enable: bool,
+    hold_btn: Option<(usize, i8)>,
+    hold_started_at: Option<std::time::Instant>,
+    hold_last_step_at: Option<std::time::Instant>,
+}
+
+impl AutoQuit {
+    pub fn quit_target(&self) -> Option<crate::osd::QuitTarget> {
+        (self.at_time && !self.show_time_dialog).then_some(crate::osd::QuitTarget {
+            hour: self.hour,
+            minute: self.minute,
+            skip_current_min: self.skip_current_min,
+        })
+    }
+
+    pub fn open_time_dialog(&mut self, from_enable: bool) {
+        let (ch, cm) = crate::osd::local_hour_min();
+        let total = ((ch * 60 + cm + 2).rem_euclid(1440)) as u32;
+        let h = (total / 60) as u8;
+        let m = (total % 60) as u8;
+        self.edit_digits = [h / 10, h % 10, m / 10, m % 10];
+        self.edit_from_enable = from_enable;
+        self.hold_btn = None;
+        self.hold_started_at = None;
+        self.hold_last_step_at = None;
+        self.show_time_dialog = true;
+    }
+
+    fn step_digit(&mut self, idx: usize, delta: i8) {
+        let d = &mut self.edit_digits;
+        match idx {
+            0 => {
+                let next = (d[0] as i8 + delta).rem_euclid(3) as u8;
+                d[0] = next;
+                if d[0] == 2 && d[1] > 3 {
+                    d[1] = 3;
+                }
+            }
+            1 => {
+                let max = if d[0] == 2 { 4 } else { 10 };
+                d[1] = (d[1] as i8 + delta).rem_euclid(max) as u8;
+            }
+            2 => {
+                d[2] = (d[2] as i8 + delta).rem_euclid(6) as u8;
+            }
+            3 => {
+                d[3] = (d[3] as i8 + delta).rem_euclid(10) as u8;
+            }
+            _ => {}
+        }
+    }
+
+    fn confirm_dialog(&mut self) {
+        let d = self.edit_digits;
+        let h = (d[0] * 10 + d[1]).min(23);
+        let m = (d[2] * 10 + d[3]).min(59);
+        self.at_file_end = false;
+        self.at_playlist_end = false;
+        self.hour = h;
+        self.minute = m;
+        self.at_time = true;
+        self.skip_current_min = Some(crate::osd::local_hour_min());
+        self.edit_from_enable = false;
+        self.hold_btn = None;
+        self.hold_started_at = None;
+        self.hold_last_step_at = None;
+        self.show_time_dialog = false;
+    }
+
+    fn cancel_dialog(&mut self) {
+        if self.edit_from_enable {
+            self.at_time = false;
+            self.skip_current_min = None;
+        }
+        self.edit_from_enable = false;
+        self.hold_btn = None;
+        self.hold_started_at = None;
+        self.hold_last_step_at = None;
+        self.show_time_dialog = false;
+    }
+}
+
 pub struct MenuBar {
     is_menu_open: bool,
     phase: f32,
@@ -98,6 +192,7 @@ pub struct MenuBar {
     pub show_help: bool,
     help_tab: usize,
     pub layout: UiLayout,
+    pub auto_quit: AutoQuit,
     library: crate::library::LibraryWindow,
 }
 
@@ -111,6 +206,7 @@ impl MenuBar {
             show_help: false,
             help_tab: 0,
             layout: UiLayout::load(),
+            auto_quit: AutoQuit::default(),
             library: crate::library::LibraryWindow::new(),
         }
     }
@@ -133,11 +229,19 @@ impl MenuBar {
         let pointer_near_top =
             ui.input(|i| i.pointer.hover_pos().map(|p| p.y <= 68.0).unwrap_or(false));
         let popup_open = egui::Popup::is_any_open(ui.ctx());
-        let was_open =
-            self.is_menu_open || popup_open || self.show_about || self.show_help || self.library.open;
+        let was_open = self.is_menu_open
+            || popup_open
+            || self.show_about
+            || self.show_help
+            || self.library.open
+            || self.auto_quit.show_time_dialog;
         self.is_menu_open = pointer_near_top || popup_open;
         MENU_BLOCKS_CLICKS.store(
-            was_open || self.is_menu_open || self.show_about || self.show_help,
+            was_open
+                || self.is_menu_open
+                || self.show_about
+                || self.show_help
+                || self.auto_quit.show_time_dialog,
             Ordering::Relaxed,
         );
 
@@ -286,7 +390,11 @@ impl MenuBar {
         });
         let popup_open = egui::Popup::is_any_open(ui.ctx());
         let visible = pointer_near_top || popup_open;
-        let blocking = visible || self.show_about || self.show_help || self.library.open;
+        let blocking = visible
+            || self.show_about
+            || self.show_help
+            || self.library.open
+            || self.auto_quit.show_time_dialog;
         self.is_menu_open = visible;
         MENU_BLOCKS_CLICKS.store(blocking, Ordering::Relaxed);
 
@@ -343,76 +451,140 @@ impl MenuBar {
             {
                 self.library.open = true;
             }
-            ui.menu_button(
-                format!("🪟 {}", lang.entry("Layout").label),
-                |ui| {
-                    if ui
-                        .selectable_label(
-                            !in_fullscreen && !overlay_active && self.layout == UiLayout::SparkGrid,
-                            lang.entry("2×2").label,
-                        )
-                        .clicked()
-                    {
-                        action = Some(MenuAction::SetGrid);
-                        ui.close();
-                    }
-                    if ui
-                        .selectable_label(
-                            !in_fullscreen && !overlay_active && self.layout == UiLayout::Classic,
-                            lang.entry("Windowed").label,
-                        )
-                        .clicked()
-                    {
-                        action = Some(MenuAction::SetWindowed);
-                        ui.close();
-                    }
-                    if ui
-                        .selectable_label(
-                            !in_fullscreen && overlay_active,
-                            lang.entry("Overlay").label,
-                        )
-                        .clicked()
-                    {
-                        action = Some(MenuAction::SetOverlay);
-                        ui.close();
-                    }
-                    if ui
-                        .selectable_label(in_fullscreen, lang.entry("Fullscreen").label)
-                        .clicked()
-                    {
-                        action = Some(MenuAction::SetFullscreen);
-                        ui.close();
-                    }
-                },
-            );
-            ui.menu_button(
-                format!("🌐 {}", lang.entry("Language (l)").label),
-                |ui| {
-                    let current = lang.current_lang.clone();
-                    let langs = lang.available_langs.clone();
-                    for l in langs {
-                        if ui.selectable_label(current == l, &l).clicked() {
-                            lang.load_language(&l);
-                            config.set_language(&lang.current_lang);
+            ui.menu_button(format!("⚙ {}", lang.entry("Options").label), |ui| {
+                ui.menu_button(
+                    format!("🪟 {}", lang.entry("Layout").label),
+                    |ui| {
+                        if ui
+                            .selectable_label(
+                                !in_fullscreen
+                                    && !overlay_active
+                                    && self.layout == UiLayout::SparkGrid,
+                                lang.entry("2×2").label,
+                            )
+                            .clicked()
+                        {
+                            action = Some(MenuAction::SetGrid);
                             ui.close();
                         }
-                    }
-                },
-            );
-            ui.menu_button(
-                format!("🎨 {}", lang.entry("Theme (t)").label),
-                |ui| {
-                    for t_name in crate::available_themes() {
-                        if ui.selectable_label(config.theme == t_name, &t_name).clicked() {
-                            crate::set_active_theme(&t_name);
-                            crate::setup_theme(ui.ctx());
-                            config.set_theme(t_name);
+                        if ui
+                            .selectable_label(
+                                !in_fullscreen
+                                    && !overlay_active
+                                    && self.layout == UiLayout::Classic,
+                                lang.entry("Windowed").label,
+                            )
+                            .clicked()
+                        {
+                            action = Some(MenuAction::SetWindowed);
                             ui.close();
                         }
-                    }
-                },
-            );
-            crate::osd::menu_ui(ui, lang, config);
+                        if ui
+                            .selectable_label(
+                                !in_fullscreen && overlay_active,
+                                lang.entry("Overlay").label,
+                            )
+                            .clicked()
+                        {
+                            action = Some(MenuAction::SetOverlay);
+                            ui.close();
+                        }
+                        if ui
+                            .selectable_label(in_fullscreen, lang.entry("Fullscreen").label)
+                            .clicked()
+                        {
+                            action = Some(MenuAction::SetFullscreen);
+                            ui.close();
+                        }
+                    },
+                );
+                ui.menu_button(
+                    format!("🌐 {}", lang.entry("Language (l)").label),
+                    |ui| {
+                        let current = lang.current_lang.clone();
+                        let langs = lang.available_langs.clone();
+                        for l in langs {
+                            if ui.selectable_label(current == l, &l).clicked() {
+                                lang.load_language(&l);
+                                config.set_language(&lang.current_lang);
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+                ui.menu_button(
+                    format!("🎨 {}", lang.entry("Theme (t)").label),
+                    |ui| {
+                        for t_name in crate::available_themes() {
+                            if ui.selectable_label(config.theme == t_name, &t_name).clicked() {
+                                crate::set_active_theme(&t_name);
+                                crate::setup_theme(ui.ctx());
+                                config.set_theme(t_name);
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+                crate::osd::menu_ui(ui, lang, config);
+                ui.separator();
+                ui.menu_button(
+                    format!("⏰ {}", lang.entry("Auto-quit").label),
+                    |ui| {
+                        let file_changed = ui
+                            .checkbox(
+                                &mut self.auto_quit.at_file_end,
+                                lang.entry("End of file").label,
+                            )
+                            .changed();
+                        if file_changed && self.auto_quit.at_file_end {
+                            self.auto_quit.at_playlist_end = false;
+                            self.auto_quit.at_time = false;
+                            self.auto_quit.skip_current_min = None;
+                            self.auto_quit.show_time_dialog = false;
+                        }
+                        let pl_changed = ui
+                            .checkbox(
+                                &mut self.auto_quit.at_playlist_end,
+                                lang.entry("End of playlist").label,
+                            )
+                            .changed();
+                        if pl_changed && self.auto_quit.at_playlist_end {
+                            self.auto_quit.at_file_end = false;
+                            self.auto_quit.at_time = false;
+                            self.auto_quit.skip_current_min = None;
+                            self.auto_quit.show_time_dialog = false;
+                        }
+                        let was_at_time = self.auto_quit.at_time;
+                        let toggled_time = ui
+                            .checkbox(
+                                &mut self.auto_quit.at_time,
+                                lang.entry("Specific time").label,
+                            )
+                            .changed();
+                        if toggled_time {
+                            if self.auto_quit.at_time && !was_at_time {
+                                self.auto_quit.open_time_dialog(true);
+                                ui.close();
+                            } else {
+                                self.auto_quit.skip_current_min = None;
+                                self.auto_quit.show_time_dialog = false;
+                            }
+                        }
+                        if self.auto_quit.at_time && !self.auto_quit.show_time_dialog {
+                            let label = format!(
+                                "⏰ {:02}:{:02}  —  {}",
+                                self.auto_quit.hour,
+                                self.auto_quit.minute,
+                                lang.entry("Quit time").label
+                            );
+                            if ui.button(label).clicked() {
+                                self.auto_quit.open_time_dialog(false);
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+            });
             if ui
                 .button(format!("❓ {}", lang.entry("Help (F1)").label))
                 .clicked()
@@ -443,8 +615,164 @@ impl MenuBar {
         action
     }
 
+    fn draw_auto_quit_modal(&mut self, ui: &mut egui::Ui, lang: &LangManager) {
+        if !self.auto_quit.show_time_dialog {
+            return;
+        }
+        MENU_BLOCKS_CLICKS.store(true, Ordering::Relaxed);
+
+        let mut do_confirm = false;
+        let mut do_cancel = false;
+
+        let modal = egui::Modal::new(egui::Id::unique("auto_quit_time_modal"))
+            .backdrop_color(Color32::from_black_alpha(175))
+            .frame(
+                egui::Frame::window(ui.style())
+                    .fill(bg_panel())
+                    .stroke(Stroke::new(1.5, accent_red()))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Vec2::new(22.0, 18.0)),
+            )
+            .show(ui.ctx(), |ui| {
+                ui.set_min_width(290.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(format!("⏰ {}", lang.entry("Set quit time").label))
+                            .size(16.0)
+                            .color(accent_red())
+                            .strong(),
+                    );
+                });
+                ui.add_space(12.0);
+
+                // 4 individual digit columns with press-and-hold auto-scrolling arrow buttons
+                let mut held_now: Option<(usize, i8)> = None;
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 226.0).max(0.0) * 0.5);
+                    for col in 0..4usize {
+                        if col == 2 {
+                            ui.vertical(|ui| {
+                                ui.add_space(34.0);
+                                ui.label(
+                                    RichText::new(":")
+                                        .size(32.0)
+                                        .monospace()
+                                        .strong()
+                                        .color(accent_red()),
+                                );
+                            });
+                        }
+                        ui.vertical(|ui| {
+                            ui.set_width(48.0);
+                            let up_resp = ui.add_sized(
+                                [44.0, 26.0],
+                                egui::Button::new(RichText::new("▲").size(13.0)),
+                            );
+                            if up_resp.is_pointer_button_down_on() {
+                                held_now = Some((col, 1));
+                            }
+                            ui.add_space(4.0);
+                            egui::Frame::new()
+                                .fill(bg_card())
+                                .stroke(Stroke::new(1.0, border_inactive()))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(Vec2::new(0.0, 6.0))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(44.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{}",
+                                                self.auto_quit.edit_digits[col]
+                                            ))
+                                            .size(30.0)
+                                            .monospace()
+                                            .strong()
+                                            .color(text_main()),
+                                        );
+                                    });
+                                });
+                            ui.add_space(4.0);
+                            let down_resp = ui.add_sized(
+                                [44.0, 26.0],
+                                egui::Button::new(RichText::new("▼").size(13.0)),
+                            );
+                            if down_resp.is_pointer_button_down_on() {
+                                held_now = Some((col, -1));
+                            }
+                        });
+                    }
+                });
+
+                if let Some((col, delta)) = held_now {
+                    let now = std::time::Instant::now();
+                    if self.auto_quit.hold_btn != Some((col, delta)) {
+                        self.auto_quit.step_digit(col, delta);
+                        self.auto_quit.hold_btn = Some((col, delta));
+                        self.auto_quit.hold_started_at = Some(now);
+                        self.auto_quit.hold_last_step_at = Some(now);
+                    } else if let (Some(started), Some(last)) = (
+                        self.auto_quit.hold_started_at,
+                        self.auto_quit.hold_last_step_at,
+                    ) && started.elapsed().as_millis() >= 350
+                        && last.elapsed().as_millis() >= 110
+                    {
+                        self.auto_quit.step_digit(col, delta);
+                        self.auto_quit.hold_last_step_at = Some(now);
+                    }
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(50));
+                } else {
+                    self.auto_quit.hold_btn = None;
+                    self.auto_quit.hold_started_at = None;
+                    self.auto_quit.hold_last_step_at = None;
+                }
+
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    do_confirm = true;
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    do_cancel = true;
+                }
+
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 190.0).max(0.0) * 0.5);
+                    if ui
+                        .add_sized([90.0, 30.0], egui::Button::new(lang.entry("Cancel").label))
+                        .clicked()
+                    {
+                        do_cancel = true;
+                    }
+                    ui.add_space(10.0);
+                    if ui
+                        .add_sized(
+                            [90.0, 30.0],
+                            egui::Button::new(
+                                RichText::new(lang.entry("OK").label)
+                                    .color(accent_red())
+                                    .strong(),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        do_confirm = true;
+                    }
+                });
+            });
+
+        if do_confirm {
+            self.auto_quit.confirm_dialog();
+            ui.ctx().request_repaint();
+        } else if do_cancel || modal.should_close() {
+            self.auto_quit.cancel_dialog();
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn draw_modals(&mut self, ui: &mut egui::Ui, lang: &LangManager) {
         self.library.ui(ui, lang);
+        self.draw_auto_quit_modal(ui, lang);
 
         if self.show_about {
             let modal = egui::Modal::new(egui::Id::unique("about_modal"))

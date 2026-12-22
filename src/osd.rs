@@ -8,6 +8,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const TV_GREEN: Color32 = Color32::from_rgb(150, 255, 55);
 const TV_GREEN_BRIGHT: Color32 = Color32::from_rgb(205, 255, 95);
 const TV_YELLOW: Color32 = Color32::from_rgb(255, 232, 60);
+const TV_RED: Color32 = Color32::from_rgb(255, 70, 70);
+const TV_RED_BRIGHT: Color32 = Color32::from_rgb(255, 118, 118);
+
+/// Scheduled auto-quit time shown on the OSD clock.
+#[derive(Clone, Copy, Debug)]
+pub struct QuitTarget {
+    pub hour: u8,
+    pub minute: u8,
+    pub skip_current_min: Option<(i32, i32)>,
+}
 
 #[cfg(unix)]
 #[repr(C)]
@@ -30,8 +40,8 @@ unsafe extern "C" {
     fn localtime_r(timep: *const i64, result: *mut LibcTm) -> *mut LibcTm;
 }
 
-/// Returns current local `(hour, minute)` without seconds.
-fn local_hour_min() -> (i32, i32) {
+/// Returns current local `(hour, minute, second)`.
+pub fn local_hour_min_sec() -> (i32, i32, i32) {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -41,14 +51,34 @@ fn local_hour_min() -> (i32, i32) {
     unsafe {
         let mut tm: LibcTm = std::mem::zeroed();
         if !localtime_r(&secs, &mut tm).is_null() {
-            return (tm.tm_hour, tm.tm_min);
+            return (tm.tm_hour, tm.tm_min, tm.tm_sec);
         }
     }
 
     let day_secs = secs.rem_euclid(86_400);
     let h = (day_secs / 3_600) as i32;
     let m = ((day_secs % 3_600) / 60) as i32;
+    let s = (day_secs % 60) as i32;
+    (h, m, s)
+}
+
+/// Returns current local `(hour, minute)` without seconds.
+pub fn local_hour_min() -> (i32, i32) {
+    let (h, m, _) = local_hour_min_sec();
     (h, m)
+}
+
+fn seconds_until_quit(now_hms: (i32, i32, i32), target: QuitTarget) -> Option<i32> {
+    if target.skip_current_min == Some((now_hms.0, now_hms.1)) {
+        return None;
+    }
+    let now_s = now_hms.0 * 3_600 + now_hms.1 * 60 + now_hms.2;
+    let tgt_s = target.hour as i32 * 3_600 + target.minute as i32 * 60;
+    let mut diff = tgt_s - now_s;
+    if diff < 0 {
+        diff += 86_400;
+    }
+    Some(diff)
 }
 
 /// Formats remaining playback duration as `-MM:SS` or `-H:MM:SS`.
@@ -150,16 +180,26 @@ fn paint_tv_text_bold(
 }
 
 /// Draws a TV-style analog clock (hour & minute hands only, no second hand).
+/// When `quit_target` is set, overlays the target time in red (hands + `HH:MM` label).
+/// When `alert_red` is true (last 5 minutes before auto-quit), renders the whole clock in red.
 fn paint_analog_clock(
     painter: &egui::Painter,
     center: Pos2,
     radius: f32,
     hour: i32,
     minute: i32,
+    quit_target: Option<QuitTarget>,
+    alert_red: bool,
 ) {
     let shadow_off = Vec2::new(2.5, 2.5);
     let shadow_col = Color32::from_black_alpha(200);
     let rim_w = (radius * 0.11).clamp(3.0, 6.5);
+
+    let tick_col = if alert_red { TV_RED } else { TV_GREEN };
+    let cardinal_col = if alert_red { TV_RED_BRIGHT } else { TV_YELLOW };
+    let hour_col = if alert_red { TV_RED } else { TV_GREEN };
+    let min_col = if alert_red { TV_RED_BRIGHT } else { TV_GREEN_BRIGHT };
+    let hub_col = if alert_red { TV_RED_BRIGHT } else { TV_YELLOW };
 
     // 12 floating hour tick marks (no outer circle; emphasize 12, 3, 6, 9)
     for i in 0..12 {
@@ -179,8 +219,51 @@ fn paint_analog_clock(
         };
         let p0 = center + dir * inner;
         let p1 = center + dir * outer;
-        painter.line_segment([p0 + Vec2::new(1.5, 1.5), p1 + Vec2::new(1.5, 1.5)], Stroke::new(tick_w + 1.5, shadow_col));
-        painter.line_segment([p0, p1], Stroke::new(tick_w, if cardinal { TV_YELLOW } else { TV_GREEN }));
+        painter.line_segment(
+            [p0 + Vec2::new(1.5, 1.5), p1 + Vec2::new(1.5, 1.5)],
+            Stroke::new(tick_w + 1.5, shadow_col),
+        );
+        painter.line_segment(
+            [p0, p1],
+            Stroke::new(tick_w, if cardinal { cardinal_col } else { tick_col }),
+        );
+    }
+
+    // Scheduled auto-quit time in red (drawn behind current-time hands)
+    if let Some(qt) = quit_target {
+        if !alert_red {
+            let qh_frac = ((qt.hour % 12) as f32 + qt.minute as f32 / 60.0) / 12.0;
+            let qh_angle = qh_frac * TAU - TAU * 0.25;
+            let qh_dir = Vec2::new(qh_angle.cos(), qh_angle.sin());
+            let qh_end = center + qh_dir * (radius * 0.56);
+            let qh_w = (radius * 0.09).clamp(2.5, 5.2);
+            painter.line_segment(
+                [center + shadow_off, qh_end + shadow_off],
+                Stroke::new(qh_w + 1.8, shadow_col),
+            );
+            painter.line_segment([center, qh_end], Stroke::new(qh_w, TV_RED));
+
+            let qm_frac = qt.minute as f32 / 60.0;
+            let qm_angle = qm_frac * TAU - TAU * 0.25;
+            let qm_dir = Vec2::new(qm_angle.cos(), qm_angle.sin());
+            let qm_end = center + qm_dir * (radius * 0.84);
+            let qm_w = (radius * 0.065).clamp(2.0, 4.0);
+            painter.line_segment(
+                [center + shadow_off, qm_end + shadow_off],
+                Stroke::new(qm_w + 1.6, shadow_col),
+            );
+            painter.line_segment([center, qm_end], Stroke::new(qm_w, TV_RED_BRIGHT));
+
+            let tip_r = (radius * 0.075).clamp(2.5, 4.6);
+            painter.circle_filled(qm_end + Vec2::new(1.5, 1.5), tip_r + 1.0, shadow_col);
+            painter.circle_filled(qm_end, tip_r, TV_RED);
+        }
+
+        let qt_text = format!("{:02}:{:02}", qt.hour, qt.minute);
+        let qt_font = FontId::monospace((radius * 0.42).clamp(15.0, 26.0));
+        let measured = painter.layout_no_wrap(qt_text.clone(), qt_font.clone(), TV_RED);
+        let qt_pos = Pos2::new(center.x - measured.size().x * 0.5, center.y + radius + 4.0);
+        paint_tv_text_bold(painter, qt_pos, &qt_text, qt_font, TV_RED);
     }
 
     // Hour hand (smoothly tracks minutes)
@@ -193,7 +276,7 @@ fn paint_analog_clock(
         [center + shadow_off, h_end + shadow_off],
         Stroke::new(h_w + 2.0, shadow_col),
     );
-    painter.line_segment([center, h_end], Stroke::new(h_w, TV_GREEN));
+    painter.line_segment([center, h_end], Stroke::new(h_w, hour_col));
 
     // Minute hand
     let m_frac = minute as f32 / 60.0;
@@ -205,15 +288,17 @@ fn paint_analog_clock(
         [center + shadow_off, m_end + shadow_off],
         Stroke::new(m_w + 2.0, shadow_col),
     );
-    painter.line_segment([center, m_end], Stroke::new(m_w, TV_GREEN_BRIGHT));
+    painter.line_segment([center, m_end], Stroke::new(m_w, min_col));
 
     // Center hub dot
     let hub_r = (radius * 0.10).clamp(3.0, 6.0);
     painter.circle_filled(center + Vec2::new(1.5, 1.5), hub_r + 1.0, shadow_col);
-    painter.circle_filled(center, hub_r, TV_YELLOW);
+    painter.circle_filled(center, hub_r, hub_col);
 }
 
 /// Paints TV-style OSD: remaining time at top-left, clock (digital `HH:MM` or analog) at top-right.
+/// When any auto-quit trigger (`quit_target` or `extra_quit_secs` from file/playlist end) is within
+/// 5 minutes, the analog clock turns red and the digital clock switches to a red `MM:SS` countdown.
 pub fn paint(
     ctx: &egui::Context,
     rect: Rect,
@@ -221,6 +306,8 @@ pub fn paint(
     config: &AppConfig,
     is_playing: bool,
     top_offset: f32,
+    quit_target: Option<QuitTarget>,
+    extra_quit_secs: Option<i32>,
 ) {
     if !config.osd_show_clock && !config.osd_show_remaining {
         return;
@@ -263,10 +350,26 @@ pub fn paint(
         }
     }
 
-    // Clock: top-right corner (no seconds; digital HH:MM or analog)
+    // Clock: top-right corner (no seconds normally; turns red / MM:SS countdown <= 5 min before quit)
     if config.osd_show_clock {
-        let (hour, minute) = local_hour_min();
-        ctx.request_repaint_after(Duration::from_secs(2));
+        let (hour, minute, sec) = local_hour_min_sec();
+        let time_secs_left =
+            quit_target.and_then(|qt| seconds_until_quit((hour, minute, sec), qt));
+        let secs_left = match (time_secs_left, extra_quit_secs) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let alert_red = secs_left.is_some_and(|s| s <= 300);
+        let in_countdown = !config.osd_clock_analog && alert_red;
+
+        let repaint_delay = if in_countdown {
+            Duration::from_millis(250)
+        } else if quit_target.is_some() || extra_quit_secs.is_some() {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_secs(2)
+        };
+        ctx.request_repaint_after(repaint_delay);
 
         if config.osd_clock_analog {
             let radius = if rect.width() >= 1100.0 {
@@ -277,7 +380,15 @@ pub fn paint(
                 30.0
             };
             let center = Pos2::new(rect.right() - margin - radius, top_y + radius);
-            paint_analog_clock(&painter, center, radius, hour, minute);
+            paint_analog_clock(&painter, center, radius, hour, minute, quit_target, alert_red);
+        } else if let Some(s) = secs_left
+            && s <= 300
+        {
+            let countdown_text = format!("{:02}:{:02}", s / 60, s % 60);
+            let font = FontId::monospace(clock_size);
+            let measured = painter.layout_no_wrap(countdown_text.clone(), font.clone(), TV_RED);
+            let pos = Pos2::new(rect.right() - margin - measured.size().x, top_y);
+            paint_tv_text_bold(&painter, pos, &countdown_text, font, TV_RED);
         } else {
             let clock_text = format!("{hour:02}:{minute:02}");
             let font = FontId::monospace(clock_size);

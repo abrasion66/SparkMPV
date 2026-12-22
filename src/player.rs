@@ -6,7 +6,7 @@ use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamA
 use std::ffi::{CStr, CString, c_void};
 use std::sync::{Arc, Mutex};
 
-type GetProcAddrArc = Arc<dyn for<'a> Fn(&'a CStr) -> *const c_void + Send + Sync>;
+pub type GetProcAddrArc = Arc<dyn for<'a> Fn(&'a CStr) -> *const c_void + Send + Sync>;
 
 /// Wrapper propriétaire qui garantit que RenderContext est libéré AVANT Mpv
 /// (en Rust, les champs sont droppés dans l'ordre de déclaration).
@@ -44,11 +44,19 @@ impl Drop for PlayerPane {
 
 impl PlayerPane {
     pub fn new(cc: &eframe::CreationContext<'_>, mpv: Arc<Mpv>) -> Self {
+        Self::new_from_parts(cc.get_proc_address.clone(), cc.egui_ctx.clone(), mpv)
+    }
+
+    pub fn new_from_parts(
+        get_proc_address: Option<GetProcAddrArc>,
+        egui_ctx: egui::Context,
+        mpv: Arc<Mpv>,
+    ) -> Self {
         let mut render_ctx = None;
         let mpv_for_render = Arc::clone(&mpv);
 
-        if let Some(get_proc_addr) = &cc.get_proc_address {
-            let ctx_egui = cc.egui_ctx.clone();
+        if let Some(get_proc_addr) = &get_proc_address {
+            let ctx_egui = egui_ctx;
             let gpa: GetProcAddrArc = Arc::clone(get_proc_addr);
 
             let mut mpv_gl = mpv
@@ -260,7 +268,7 @@ impl PlayerPane {
         let (cr, cg, cb) = (cyan.r() as f32, cyan.g() as f32, cyan.b() as f32);
         let (pr, pg, pb) = (purple.r() as f32, purple.g() as f32, purple.b() as f32);
         const RINGS: usize = 24;
-        const DOTS_PER_RING: usize = 28;
+        const DOTS_PER_RING: usize = 56;
         let mut dirs = [(0.0_f32, 0.0_f32); DOTS_PER_RING];
         for (d_i, slot) in dirs.iter_mut().enumerate() {
             let ang = (d_i as f32) * std::f32::consts::TAU / (DOTS_PER_RING as f32);
@@ -271,16 +279,15 @@ impl PlayerPane {
         let cx0 = rect.center().x;
         let cy0 = rect.center().y;
         let tunnel_r = w.max(h) * (0.43 + 0.04 * (t * 2.2).sin());
-        let tempo_mul = self.current_tunnel_speed(t) / 3.8;
-        let sway_t = t * tempo_mul;
-        let star_speed = 3.8_f32;
-        let scroll = (t * star_speed).fract();
+        let speed_mul = self.current_tunnel_speed(t);
+        let scroll = (t * speed_mul).fract();
         let scale_ui = (w / 640.0).clamp(0.75, 2.0);
+        // Precompute phosphor trail step scalars once per frame
         let trail_dt = [0.095_f32, 0.062, 0.031];
         let trail_scroll = [
-            ((t - trail_dt[0]).max(0.0) * star_speed).fract(),
-            ((t - trail_dt[1]).max(0.0) * star_speed).fract(),
-            ((t - trail_dt[2]).max(0.0) * star_speed).fract(),
+            ((t - trail_dt[0]).max(0.0) * speed_mul).fract(),
+            ((t - trail_dt[1]).max(0.0) * speed_mul).fract(),
+            ((t - trail_dt[2]).max(0.0) * speed_mul).fract(),
         ];
         let trail_decay = [0.12_f32, 0.28, 0.56];
         let trail_rad_mul = [0.48_f32, 0.66, 0.84];
@@ -290,24 +297,24 @@ impl PlayerPane {
             let z = 0.55 + depth_norm.powf(1.55) * 21.0;
             let persp = 1.75 / z;
             let radius = tunnel_r * persp;
-            let ring_cx = cx0 + (sway_t * 1.65 - z * 0.28).sin() * w * 0.18 * depth_norm;
-            let ring_cy = cy0 + (sway_t * 1.30 - z * 0.24).cos() * h * 0.14 * depth_norm;
+            let ring_cx = cx0 + (t * 1.65 - z * 0.28).sin() * w * 0.18 * depth_norm;
+            let ring_cy = cy0 + (t * 1.30 - z * 0.24).cos() * h * 0.14 * depth_norm;
             let fade = (1.0 - depth_norm).powf(0.85) * (depth_norm * 18.0).clamp(0.0, 1.0);
             let alpha = (fade * 215.0) as u8;
             if alpha < 8 { continue; }
-            let near_boost = 1.0 + (1.0 - depth_norm).clamp(0.0, 1.0).powf(2.6) * 0.95;
-            let dot_rad = ((0.60 + persp.powf(1.45) * 6.8 * near_boost) * scale_ui).clamp(0.75, 34.0);
-            let use_rect = dot_rad < 2.0;
+            let dot_rad = ((0.60 + persp.powf(1.35) * 6.0) * scale_ui).clamp(0.75, 22.0);
+            let use_rect = dot_rad < 2.2;
 
+            // Hoist trail ring geometry out of the inner dot loop
             let mut trails = [(0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0u8, 0.0_f32); 3];
             for s in 0..3 {
                 let p_dn = ((r_i as f32) + (1.0 - trail_scroll[s])) / (RINGS as f32);
-                if (p_dn - depth_norm).abs() > 0.12 { continue; }
+                if (p_dn - depth_norm).abs() > 0.25 { continue; }
                 let pz = 0.55 + p_dn.powf(1.55) * 21.0;
                 let ppersp = 1.75 / pz;
                 let td = t - trail_dt[s];
-                let pcx = cx0 + (td * tempo_mul * 1.65 - pz * 0.28).sin() * w * 0.18 * p_dn;
-                let pcy = cy0 + (td * tempo_mul * 1.30 - pz * 0.24).cos() * h * 0.14 * p_dn;
+                let pcx = cx0 + (td * 1.65 - pz * 0.28).sin() * w * 0.18 * p_dn;
+                let pcy = cy0 + (td * 1.30 - pz * 0.24).cos() * h * 0.14 * p_dn;
                 let p_alpha = (alpha as f32 * trail_decay[s] * 0.55) as u8;
                 if p_alpha > 4 {
                     let p_rad = (dot_rad * trail_rad_mul[s]).max(0.6);
@@ -327,23 +334,7 @@ impl PlayerPane {
                     let r_f = (pr * (1.0 - wave) + cr * wave + warm * 55.0).clamp(0.0, 255.0);
                     let g_f = (pg * (1.0 - wave) + cg * wave + (1.0 - warm) * 35.0).clamp(0.0, 255.0);
                     let b_f = (pb * (1.0 - wave) + cb * wave + 25.0).clamp(0.0, 255.0);
-
-                    let draw_star = |ctr: Pos2, rad: f32, spin_ang: f32, c: Color32| {
-                        let outer = rad * 1.55;
-                        let inner = outer * 0.38;
-                        let mut mesh = egui::Mesh::default();
-                        mesh.colored_vertex(ctr, c);
-                        for v in 0..10 {
-                            let a = spin_ang + (v as f32) * std::f32::consts::TAU / 10.0;
-                            let r_v = if v % 2 == 0 { outer } else { inner };
-                            mesh.colored_vertex(Pos2::new(ctr.x + a.cos() * r_v, ctr.y + a.sin() * r_v), c);
-                            mesh.add_triangle(0, (v + 1) as u32, ((v + 1) % 10 + 1) as u32);
-                        }
-                        painter.add(egui::Shape::mesh(mesh));
-                    };
-
-                    let base_spin = t * 1.85 + ang + z * 0.35;
-                    for (s_idx, &(pcx, pcy, p_rad_ring, decay, p_alpha, p_rad)) in trails.iter().enumerate() {
+                    for &(pcx, pcy, p_rad_ring, decay, p_alpha, p_rad) in &trails {
                         if p_alpha == 0 { continue; }
                         let ppos = Pos2::new(pcx + ca * p_rad_ring, pcy + sa * p_rad_ring);
                         let p_col = Color32::from_rgba_unmultiplied(
@@ -352,25 +343,17 @@ impl PlayerPane {
                             (b_f * 0.75 + 25.0 * decay).min(255.0) as u8,
                             p_alpha,
                         );
-                        if p_rad < 2.0 {
+                        if p_rad < 2.2 {
                             painter.rect_filled(Rect::from_center_size(ppos, egui::Vec2::splat(p_rad * 2.0)), CornerRadius::ZERO, p_col);
                         } else {
-                            let trail_spin = base_spin - (3 - s_idx) as f32 * 0.14;
-                            draw_star(ppos, p_rad, trail_spin, p_col);
+                            painter.circle_filled(ppos, p_rad, p_col);
                         }
                     }
                     let col = Color32::from_rgba_unmultiplied(r_f as u8, g_f as u8, b_f as u8, alpha);
                     if use_rect {
                         painter.rect_filled(Rect::from_center_size(cur_pos, egui::Vec2::splat(dot_rad * 2.0)), CornerRadius::ZERO, col);
                     } else {
-                        let halo_col = Color32::from_rgba_unmultiplied(
-                            r_f as u8,
-                            g_f as u8,
-                            b_f as u8,
-                            (alpha as f32 * 0.24) as u8,
-                        );
-                        draw_star(cur_pos, dot_rad * 1.38, base_spin, halo_col);
-                        draw_star(cur_pos, dot_rad, base_spin, col);
+                        painter.circle_filled(cur_pos, dot_rad, col);
                     }
                 }
                 ang += d_ang;
@@ -844,6 +827,7 @@ impl PlayerPane {
         }
     }
 
+
     pub fn paint_crt_overlay(&self, painter: &egui::Painter, rect: Rect) {
         let clipped = painter.with_clip_rect(rect);
         let scan_col = Color32::from_rgba_unmultiplied(0, 0, 0, 56);
@@ -1195,6 +1179,7 @@ impl PlayerPane {
         }
     }
 }
+
 
 struct ModTrackerData {
     path: String,
