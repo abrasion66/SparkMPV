@@ -2,6 +2,7 @@
 pub mod theme;
 pub use theme::*;
 
+mod cleanup;
 mod config;
 mod controls;
 mod detect;
@@ -20,6 +21,7 @@ mod other;
 mod player;
 mod playlist;
 mod playlist_overlay;
+mod preview;
 mod search;
 mod skip;
 mod vu_meter;
@@ -37,6 +39,7 @@ use other::OtherPane;
 use player::PlayerPane;
 use playlist::{PlaylistAction, PlaylistPane};
 use playlist_overlay::PlaylistOverlay;
+use preview::TimelinePreview;
 use skip::SkipManager;
 
 use eframe::egui::{self, Color32, Key, Vec2};
@@ -241,6 +244,8 @@ pub struct SparkPlayerApp {
     fs_return_layout: UiLayout,
     last_classic_video_rect: Option<egui::Rect>,
     pending_video_click_at: Option<std::time::Instant>,
+    timeline_preview: TimelinePreview,
+    cleanup: cleanup::CleanupWindow,
 }
 
 impl SparkPlayerApp {
@@ -608,6 +613,8 @@ impl SparkPlayerApp {
             fs_return_layout: initial_layout,
             last_classic_video_rect: None,
             pending_video_click_at: None,
+            timeline_preview: TimelinePreview::new(),
+            cleanup: cleanup::CleanupWindow::new(),
         };
 
         if !cli.files.is_empty() {
@@ -674,6 +681,12 @@ impl SparkPlayerApp {
                     .save_playlist(&app.playlist.items, app.playlist.selected_idx);
                 app.play_index(start_idx);
             }
+        } else if !app.playlist.items.is_empty() {
+            let idx = app
+                .playlist
+                .selected_idx
+                .min(app.playlist.items.len() - 1);
+            app.load_index_paused(idx);
         }
 
         app
@@ -1124,6 +1137,8 @@ impl SparkPlayerApp {
                     }
                 }
             }
+            ControlAction::PrevChapter => self.jump_relative_chapter(-1),
+            ControlAction::NextChapter => self.jump_relative_chapter(1),
         }
     }
 
@@ -1236,6 +1251,9 @@ impl SparkPlayerApp {
                 self.fs_return_layout = self.menu.layout;
                 self.fs_overlay.set_active(ctx, false);
                 self.fullscreen.set_mode(ctx, ViewMode::Fullscreen);
+            }
+            MenuAction::OpenCleanup => {
+                self.cleanup.open = true;
             }
         }
     }
@@ -1456,6 +1474,144 @@ impl SparkPlayerApp {
         );
     }
 
+    fn jump_relative_chapter(&mut self, dir: i32) {
+        let Some(path) = self.current_media_path() else {
+            return;
+        };
+        let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
+        let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+
+        // Prefer native container chapters if present; otherwise use homemade skip chapters.
+        if !self.other.chapters.is_empty() {
+            let mut sorted: Vec<(f64, &str)> = self
+                .other
+                .chapters
+                .iter()
+                .map(|c| (c.time_sec, c.title.as_str()))
+                .collect();
+            sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+            let found = if dir > 0 {
+                sorted.iter().find(|(t, _)| *t > pos + 0.75)
+            } else {
+                sorted.iter().rev().find(|(t, _)| *t < pos - 1.5)
+            };
+            let target = found.map(|(t, title)| (*t, (*title).to_string()));
+            if let Some((t, title)) = target {
+                self.pending_seek = None;
+                self.skip.clear_bypass();
+                self.seek_exact(t);
+                let _ = self.mpv.set_property("pause", false);
+                self.player.is_paused = false;
+                self.last_saved_pos = t;
+                self.push_bg_playlist_state(false);
+                self.mpris.notify_seeked((t.max(0.0) * 1_000_000.0) as i64);
+                let label = if title.trim().is_empty() {
+                    ControlsPane::format_time(t)
+                } else {
+                    format!("{} ({})", title, ControlsPane::format_time(t))
+                };
+                self.show_osd(format!("▶ {}", label), None, accent_purple());
+            } else {
+                let msg = if dir > 0 {
+                    self.lang.entry("No next chapter").label
+                } else {
+                    self.lang.entry("No previous chapter").label
+                };
+                self.show_osd(msg, None, accent_orange());
+            }
+            return;
+        }
+
+        let skip_ranges = self.skip.effective_ranges(Some(&path));
+        let chapters = skip::build_skip_chapters(&skip_ranges, dur);
+        if chapters.is_empty() {
+            self.show_osd(self.lang.entry("No chapters").label, None, accent_orange());
+            return;
+        }
+
+        let target = if dir > 0 {
+            chapters.iter().find(|c| c.start > pos + 0.75).copied()
+        } else {
+            chapters.iter().rev().find(|c| c.start < pos - 1.5).copied()
+        };
+        if let Some(entry) = target {
+            self.jump_to_chapter_entry(entry);
+        } else if dir < 0 {
+            self.jump_to_chapter_entry(chapters[0]);
+        } else {
+            self.show_osd(
+                self.lang.entry("No next chapter").label,
+                None,
+                accent_orange(),
+            );
+        }
+    }
+
+    /// Opens a playlist item in paused state on startup so the user can immediately
+    /// scrub, preview keyframes, and generate/view skip chapters without auto-playing.
+    fn load_index_paused(&mut self, idx: usize) {
+        let Some(path) = self.playlist.items.get(idx).cloned() else {
+            return;
+        };
+        if !path.is_file() {
+            return;
+        }
+        self.playlist.current_index = Some(idx);
+        self.playlist.selected_idx = idx;
+        self.playlist.focus_selected();
+        self.playlist.next_shuffle_idx = None;
+        self.playlist.ensure_next_shuffle();
+        self.skip.reset_skip_guard();
+        self.skip.clear_bypass();
+        self.skip.cancel_scan();
+        let resume_pos = self
+            .config
+            .get_timestamp(&path)
+            .filter(|t| t.pos > 1.0)
+            .map(|t| t.pos);
+        if let Some(pos) = resume_pos {
+            let _ = self.mpv.set_property("start", format!("{pos:.3}"));
+            self.pending_start_reset = Some((
+                detect::resolve_real_path(&path),
+                std::time::Instant::now(),
+            ));
+            self.last_saved_pos = pos;
+        } else {
+            let _ = self.mpv.set_property("start", "none");
+            self.pending_start_reset = None;
+            self.last_saved_pos = -1.0;
+        }
+        self.pending_seek = None;
+        let _ = self.mpv.set_property("pause", true);
+        let _ = self
+            .mpv
+            .command("loadfile", &[&path.to_string_lossy(), "replace"]);
+        let _ = self.mpv.set_property("pause", true);
+        self.player.is_paused = true;
+        self.push_bg_playlist_state(true);
+    }
+
+    /// Handles an explicit click/drag on the seek bar: if the target lands inside an
+    /// already-existing skip zone, bypass auto-skip for that specific zone so the user
+    /// can watch it; zones created/detected afterwards remain active automatically.
+    fn on_manual_seek(&mut self, new_pos: f64, skip_ranges: &[(f64, f64)]) {
+        let target = new_pos.max(0.0);
+        let hit_range = skip_ranges
+            .iter()
+            .copied()
+            .find(|&(s, e)| e - s >= 0.5 && target >= (s - 0.15).max(0.0) && target < e);
+        if let Some((s, e)) = hit_range {
+            self.skip.force_watch_range(s, e);
+        } else {
+            self.skip.clear_bypass();
+        }
+        self.pending_seek = None;
+        self.last_saved_pos = target;
+        self.push_bg_playlist_state(false);
+        self.mpris.notify_seeked((target * 1_000_000.0) as i64);
+    }
+
     fn tick_pending_video_click(&mut self, ctx: &egui::Context) {
         let Some(clicked_at) = self.pending_video_click_at else {
             return;
@@ -1590,6 +1746,8 @@ impl SparkPlayerApp {
             self.mpv.get_property::<f64>("duration").unwrap_or(0.0)
         };
         self.skip.sync_background(cur_bg_path.as_deref(), cur_bg_dur);
+        self.skip
+            .sync_playlist_prescan(&self.playlist.items, cur_bg_path.as_deref());
 
         if let Some((ref target_path, set_at)) = self.pending_start_reset {
             let raw = self.mpv.get_property::<String>("path").unwrap_or_default();
@@ -1876,12 +2034,25 @@ impl SparkPlayerApp {
 
             if !ui.ctx().egui_wants_keyboard_input() {
                 let mut seek_dir_req: i8 = 0;
+                let mut chapter_dir_req: i32 = 0;
                 let mut vol_delta = 0.0_f64;
                 let mut toggle_mute = false;
                 let mut speed_delta = 0.0_f64;
                 let mut reset_speed = false;
 
                 ui.input(|i| {
+                    let ctrl_only = (i.modifiers.ctrl || i.modifiers.command)
+                        && !i.modifiers.alt
+                        && !i.modifiers.shift;
+                    if ctrl_only {
+                        if i.key_pressed(Key::ArrowLeft) {
+                            chapter_dir_req = -1;
+                        } else if i.key_pressed(Key::ArrowRight) {
+                            chapter_dir_req = 1;
+                        }
+                        return;
+                    }
+
                     let no_mod = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.command;
                     if !no_mod {
                         return;
@@ -1949,6 +2120,11 @@ impl SparkPlayerApp {
                 });
 
                 let mut changed = false;
+
+                if chapter_dir_req != 0 {
+                    self.jump_relative_chapter(chapter_dir_req);
+                    changed = true;
+                }
 
                 if seek_dir_req != 0 {
                     const SEEK_ESCALATE_WINDOW_SECS: f32 = 0.55;
@@ -2456,6 +2632,7 @@ impl SparkPlayerApp {
     }
 
     fn render_classic_ui(&mut self, ui: &mut egui::Ui, is_playing: bool, _active_stem: Option<&str>) {
+        let classic_bounds = ui.max_rect();
         self.other.sync_from_mpv(&self.mpv, &self.lang);
         let preview_ts = if self.playlist.current_index.is_none() {
             self.playlist
@@ -2505,11 +2682,28 @@ impl SparkPlayerApp {
 
         if let Some(outcome) = bar_outcome {
             if let Some(new_pos) = outcome.seeked_to {
-                self.mpris
-                    .notify_seeked((new_pos.max(0.0) * 1_000_000.0) as i64);
+                self.on_manual_seek(new_pos, &skip_ranges);
             }
             if let Some(entry) = outcome.skip_chapter_picked {
                 self.jump_to_chapter_entry(entry);
+            }
+            if let Some((ht, hpos, trect, dur)) = outcome.hover_preview
+                && !self.skip.open
+            {
+                let has_video = is_playing
+                    && self.mpv.get_property::<i64>("video-params/w").unwrap_or(0) > 0;
+                self.timeline_preview.show_hover_preview(
+                    ui.ctx(),
+                    trect,
+                    hpos,
+                    ht,
+                    dur,
+                    current_path.as_deref(),
+                    has_video,
+                    &skip_ranges,
+                    classic_bounds,
+                    &self.lang,
+                );
             }
             if let Some(act) = outcome.action {
                 self.handle_control_action(act);
@@ -2765,6 +2959,15 @@ impl eframe::App for SparkPlayerApp {
         };
 
         let current_path = self.current_media_path();
+        self.timeline_preview.sync(ui.ctx(), current_path.as_deref());
+        if self
+            .cleanup
+            .ui(ui.ctx(), ui.max_rect(), &mut self.config, &mut self.skip, &self.lang)
+        {
+            self.push_bg_playlist_state(false);
+        }
+        let has_video =
+            is_playing && self.mpv.get_property::<i64>("video-params/w").unwrap_or(0) > 0;
         if self.fullscreen.mode != ViewMode::Normal {
             let preview_path = self.bar_preview_path();
             let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());
@@ -2844,11 +3047,26 @@ impl eframe::App for SparkPlayerApp {
                     );
 
                     if let Some(new_pos) = outcome.seeked_to {
-                        self.mpris
-                            .notify_seeked((new_pos.max(0.0) * 1_000_000.0) as i64);
+                        self.on_manual_seek(new_pos, &skip_ranges);
                     }
                     if let Some(entry) = outcome.skip_chapter_picked {
                         self.jump_to_chapter_entry(entry);
+                    }
+                    if let Some((ht, hpos, trect, dur)) = outcome.hover_preview
+                        && !self.skip.open
+                    {
+                        self.timeline_preview.show_hover_preview(
+                            ui.ctx(),
+                            trect,
+                            hpos,
+                            ht,
+                            dur,
+                            current_path.as_deref(),
+                            has_video,
+                            &skip_ranges,
+                            screen_rect,
+                            &self.lang,
+                        );
                     }
                     if outcome.dropped_on_playlist {
                         let files = std::mem::take(&mut self.explorer.dragged_files);
@@ -3174,6 +3392,8 @@ impl eframe::App for SparkPlayerApp {
                             let preview_path = self.bar_preview_path();
                             let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());
                             let skip_preview_dur = self.skip_preview_duration(preview_path.as_deref(), &skip_ranges);
+                            let mut grid_hover = None;
+                            let mut grid_seek = None;
                             if let Some(act) = self.controls.ui(
                                 ui,
                                 &self.mpv,
@@ -3183,8 +3403,29 @@ impl eframe::App for SparkPlayerApp {
                                 &skip_ranges,
                                 self.skip.active,
                                 skip_preview_dur,
+                                &mut grid_hover,
+                                &mut grid_seek,
                             ) {
                                 self.handle_control_action(act);
+                            }
+                            if let Some(new_pos) = grid_seek {
+                                self.on_manual_seek(new_pos, &skip_ranges);
+                            }
+                            if let Some((ht, hpos, trect, dur)) = grid_hover
+                                && !self.skip.open
+                            {
+                                self.timeline_preview.show_hover_preview(
+                                    ui.ctx(),
+                                    trect,
+                                    hpos,
+                                    ht,
+                                    dur,
+                                    current_path.as_deref(),
+                                    has_video,
+                                    &skip_ranges,
+                                    panel_rect,
+                                    &self.lang,
+                                );
                             }
                         });
                     let p_rect = frame_resp.response.rect;

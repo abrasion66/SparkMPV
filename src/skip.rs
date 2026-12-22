@@ -10,9 +10,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const SIG_IMG_W: usize = 16;
 const SIG_IMG_H: usize = 9;
@@ -34,15 +34,15 @@ const AUD_BAND_FREQS: [[f32; 2]; SIG_AUD_BANDS] = [
     [720.0, 860.0],
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScopeTag {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ScopeTag {
     Similar,
     File,
     Folder,
 }
 
 impl ScopeTag {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             ScopeTag::Similar => "SIMILAR",
             ScopeTag::File => "FILE",
@@ -58,6 +58,21 @@ impl ScopeTag {
             _ => None,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct SkipRuleEntry {
+    pub scope: ScopeTag,
+    pub key: String,
+    pub range_count: usize,
+    pub has_sig: bool,
+    pub ranges: Vec<(f64, f64)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DetectedEntry {
+    pub file_key: String,
+    pub ranges: Vec<(usize, f64, f64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -145,7 +160,7 @@ pub struct SkipManager {
     per_similar: HashMap<String, Vec<SkipRange>>,
     per_folder: HashMap<String, Vec<SkipRange>>,
     ref_durations: HashMap<String, f64>,
-    /// Detected (start, skip_len) per canonical file_key and range index (memory only).
+    /// Detected (start, skip_len) per canonical file_key and range index (persisted in skips.sav).
     detected: HashMap<String, HashMap<usize, (f64, f64)>>,
     scrubbing: bool,
     selected_idx: Option<usize>,
@@ -164,12 +179,20 @@ pub struct SkipManager {
     sig_rx: mpsc::Receiver<SigCaptureResult>,
     inflight_sigs: HashSet<String>,
     failed_sigs: HashSet<String>,
-    // Background 5-second audio/video intro detector
+    // Background 5-second audio/video intro detector (active playback)
     scan_tx: mpsc::Sender<ScanMsg>,
     scan_rx: mpsc::Receiver<ScanMsg>,
     scan_gen: Arc<AtomicU64>,
     last_scan_key: String,
     scanning_file: Option<String>,
+    // Low-CPU background playlist pre-scanner
+    prescan_tx: mpsc::Sender<ScanMsg>,
+    prescan_rx: mpsc::Receiver<ScanMsg>,
+    prescan_stop: Arc<AtomicBool>,
+    prescan_gen: Arc<AtomicU64>,
+    prescan_active: Option<String>,
+    prescan_done_keys: HashSet<String>,
+    prescan_cooldown_until: Option<Instant>,
 }
 
 fn cache_path() -> Option<PathBuf> {
@@ -272,6 +295,43 @@ fn file_key(path: &Path) -> String {
 
 fn similar_key(path: &Path) -> String {
     crate::SparkPlayerApp::extract_series_stem(path)
+}
+
+pub fn similar_group_key(path: &Path) -> String {
+    let stem = similar_key(path);
+    if !stem.is_empty() {
+        return stem;
+    }
+    normalized_file_stem(path)
+}
+
+fn probe_duration_ffprobe(path: &Path) -> f64 {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output();
+    let Ok(out) = output else {
+        return 0.0;
+    };
+    if !out.status.success() {
+        return 0.0;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|d| d.is_finite() && *d > 0.5)
+        .unwrap_or(0.0)
 }
 
 fn normalized_file_stem(path: &Path) -> String {
@@ -706,19 +766,25 @@ fn scan_video_every_5s(
     mut jobs: Vec<ScanJob>,
     my_gen: u64,
     gen_ref: Arc<AtomicU64>,
+    stop_flag: Arc<AtomicBool>,
+    low_cpu: bool,
     tx: mpsc::Sender<ScanMsg>,
 ) {
-    let cancelled = || gen_ref.load(Ordering::Relaxed) != my_gen;
+    let cancelled = || {
+        stop_flag.load(Ordering::Relaxed) || gen_ref.load(Ordering::Relaxed) != my_gen
+    };
 
     // Pass 1: single fast streaming audio decode checked progressively in 5-second blocks
     let any_audio = jobs.iter().any(|j| j.sig.has_audio());
     if any_audio && !cancelled() {
         let rate = SIG_AUD_RATE.to_string();
-        let spawned = Command::new("ffmpeg")
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-nostdin", "-loglevel", "error"]);
+        if low_cpu {
+            cmd.args(["-threads", "1"]);
+        }
+        let spawned = cmd
             .args([
-                "-nostdin",
-                "-loglevel",
-                "error",
                 "-i",
                 &path.to_string_lossy(),
                 "-vn",
@@ -867,6 +933,9 @@ fn scan_video_every_5s(
                     if eof {
                         break;
                     }
+                    if low_cpu {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
                 }
             }
             let _ = child.kill();
@@ -931,6 +1000,9 @@ fn scan_video_every_5s(
             if need_video.iter().all(|&ji| jobs[ji].matched) {
                 break;
             }
+            if low_cpu {
+                std::thread::sleep(Duration::from_millis(35));
+            }
             t += SCAN_STEP_SECS;
         }
     }
@@ -942,6 +1014,7 @@ impl SkipManager {
     pub fn load() -> Self {
         let (sig_tx, sig_rx) = mpsc::channel();
         let (scan_tx, scan_rx) = mpsc::channel();
+        let (prescan_tx, prescan_rx) = mpsc::channel();
         let mut mgr = Self {
             open: false,
             active: true,
@@ -971,6 +1044,13 @@ impl SkipManager {
             scan_gen: Arc::new(AtomicU64::new(0)),
             last_scan_key: String::new(),
             scanning_file: None,
+            prescan_tx,
+            prescan_rx,
+            prescan_stop: Arc::new(AtomicBool::new(false)),
+            prescan_gen: Arc::new(AtomicU64::new(0)),
+            prescan_active: None,
+            prescan_done_keys: HashSet::new(),
+            prescan_cooldown_until: None,
         };
 
         let Some(path) = cache_path() else {
@@ -1042,6 +1122,20 @@ impl SkipManager {
                         && d > 0.5
                     {
                         mgr.ref_durations.insert(unescape_field(key), d);
+                    }
+                }
+                ["DET", key, idx_s, start_s, len_s] => {
+                    if let (Ok(idx), Ok(ds), Ok(len)) = (
+                        idx_s.parse::<usize>(),
+                        start_s.parse::<f64>(),
+                        len_s.parse::<f64>(),
+                    ) && ds >= 0.0
+                        && len >= 0.25
+                    {
+                        mgr.detected
+                            .entry(unescape_field(key))
+                            .or_default()
+                            .insert(idx, (ds, len));
                     }
                 }
                 [
@@ -1177,6 +1271,24 @@ impl SkipManager {
             }
         }
 
+        let mut det_keys: Vec<&String> = self.detected.keys().collect();
+        det_keys.sort();
+        for k in det_keys {
+            if let Some(map) = self.detected.get(k) {
+                let mut idxs: Vec<usize> = map.keys().copied().collect();
+                idxs.sort();
+                let ek = escape_field(k);
+                for idx in idxs {
+                    if let Some(&(ds, len)) = map.get(&idx)
+                        && ds >= 0.0
+                        && len >= 0.25
+                    {
+                        out.push_str(&format!("DET\t{}\t{}\t{:.3}\t{:.3}\n", ek, idx, ds, len));
+                    }
+                }
+            }
+        }
+
         let _ = std::fs::write(path, out);
         self.dirty = false;
     }
@@ -1281,6 +1393,7 @@ impl SkipManager {
                     need_save = true;
                     // Force re-scan for other episodes now that signature is available
                     self.last_scan_key.clear();
+                    self.prescan_done_keys.clear();
                 }
             } else {
                 self.failed_sigs.insert(res.req_key);
@@ -1292,6 +1405,7 @@ impl SkipManager {
         }
 
         // 2. Drain 5-second audio/video scan matches
+        let mut det_dirty = false;
         while let Ok(msg) = self.scan_rx.try_recv() {
             match msg {
                 ScanMsg::Matched {
@@ -1304,6 +1418,7 @@ impl SkipManager {
                         .entry(fk)
                         .or_default()
                         .insert(range_idx, (detected_start, skip_len));
+                    det_dirty = true;
                 }
                 ScanMsg::Done { file_key: fk } => {
                     if self.scanning_file.as_deref() == Some(fk.as_str()) {
@@ -1311,6 +1426,10 @@ impl SkipManager {
                     }
                 }
             }
+        }
+        if det_dirty {
+            self.dirty = true;
+            self.save();
         }
 
         // 3. Ensure active video has signatures (upgrade legacy rules) & active 5s scan running
@@ -1391,11 +1510,255 @@ impl SkipManager {
         let my_gen = self.scan_gen.fetch_add(1, Ordering::Relaxed) + 1;
         self.scanning_file = Some(fk.clone());
         let gen_ref = Arc::clone(&self.scan_gen);
+        let stop_flag = Arc::new(AtomicBool::new(false));
         let tx = self.scan_tx.clone();
         let path_buf = p.to_path_buf();
         std::thread::spawn(move || {
-            scan_video_every_5s(path_buf, fk, dur, jobs, my_gen, gen_ref, tx);
+            scan_video_every_5s(
+                path_buf, fk, dur, jobs, my_gen, gen_ref, stop_flag, false, tx,
+            );
         });
+    }
+
+    /// Low-CPU sequential background pre-scanner for playlist items.
+    /// Runs one item at a time when idle, yields between chunks, and persists matches to skips.sav.
+    pub fn sync_playlist_prescan(&mut self, playlist: &[PathBuf], current_path: Option<&Path>) {
+        // 1. Drain results from the low-CPU playlist pre-scanner
+        let mut det_dirty = false;
+        while let Ok(msg) = self.prescan_rx.try_recv() {
+            match msg {
+                ScanMsg::Matched {
+                    file_key: fk,
+                    range_idx,
+                    detected_start,
+                    skip_len,
+                } => {
+                    self.detected
+                        .entry(fk)
+                        .or_default()
+                        .insert(range_idx, (detected_start, skip_len));
+                    det_dirty = true;
+                }
+                ScanMsg::Done { file_key: fk } => {
+                    self.prescan_done_keys.insert(fk.clone());
+                    if self.prescan_active.as_deref() == Some(fk.as_str()) {
+                        self.prescan_active = None;
+                    }
+                    self.prescan_cooldown_until =
+                        Some(Instant::now() + Duration::from_millis(650));
+                }
+            }
+        }
+        if det_dirty {
+            self.dirty = true;
+            self.save();
+        }
+
+        // 2. Do not compete with active playback scan, skip editor, or cooldown pause
+        if !self.active
+            || self.open
+            || self.scanning_file.is_some()
+            || self.prescan_active.is_some()
+        {
+            return;
+        }
+        if let Some(until) = self.prescan_cooldown_until
+            && Instant::now() < until
+        {
+            return;
+        }
+
+        let current_fk = current_path.map(file_key);
+
+        // 3. Pick the first playlist file that still needs background deduction
+        for p in playlist {
+            if !p.is_file() {
+                continue;
+            }
+            let fk = file_key(p);
+            if current_fk.as_deref() == Some(fk.as_str()) {
+                continue;
+            }
+            if self.prescan_done_keys.contains(&fk) {
+                continue;
+            }
+            let Some((scope, bkey)) = self.find_bucket_readonly(p) else {
+                continue;
+            };
+            let Some(list) = self.bucket_list(scope, &bkey) else {
+                continue;
+            };
+            let mut jobs = Vec::new();
+            for (i, r) in list.iter().enumerate() {
+                let Some(ref sig) = r.sig else {
+                    continue;
+                };
+                if !sig.is_usable() || sig.source_key == fk {
+                    continue;
+                }
+                let already_found = self
+                    .detected
+                    .get(&fk)
+                    .is_some_and(|m| m.contains_key(&i));
+                if !already_found {
+                    jobs.push(ScanJob {
+                        range_idx: i,
+                        start: r.start,
+                        end: r.end,
+                        sig: sig.clone(),
+                        matched: false,
+                        checked_up_to: 0,
+                    });
+                }
+            }
+            if jobs.is_empty() {
+                self.prescan_done_keys.insert(fk);
+                continue;
+            }
+
+            let my_gen = self.prescan_gen.fetch_add(1, Ordering::Relaxed) + 1;
+            let gen_ref = Arc::clone(&self.prescan_gen);
+            let stop_flag = Arc::clone(&self.prescan_stop);
+            let tx = self.prescan_tx.clone();
+            let path_buf = p.clone();
+            let fk_thread = fk.clone();
+            self.prescan_active = Some(fk);
+            let _ = std::thread::Builder::new()
+                .name("spark-skip-prescan".into())
+                .spawn(move || {
+                    if stop_flag.load(Ordering::Relaxed) {
+                        let _ = tx.send(ScanMsg::Done { file_key: fk_thread });
+                        return;
+                    }
+                    let dur = probe_duration_ffprobe(&path_buf);
+                    if dur <= 0.5 || stop_flag.load(Ordering::Relaxed) {
+                        let _ = tx.send(ScanMsg::Done { file_key: fk_thread });
+                        return;
+                    }
+                    scan_video_every_5s(
+                        path_buf, fk_thread, dur, jobs, my_gen, gen_ref, stop_flag, true, tx,
+                    );
+                });
+            return;
+        }
+    }
+
+    pub fn detected_entries(&self) -> Vec<DetectedEntry> {
+        let mut out: Vec<DetectedEntry> = self
+            .detected
+            .iter()
+            .filter(|(_, m)| !m.is_empty())
+            .map(|(fk, m)| {
+                let mut ranges: Vec<(usize, f64, f64)> =
+                    m.iter().map(|(&idx, &(ds, len))| (idx, ds, len)).collect();
+                ranges.sort_by_key(|&(idx, _, _)| idx);
+                DetectedEntry {
+                    file_key: fk.clone(),
+                    ranges,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.file_key.cmp(&b.file_key));
+        out
+    }
+
+    pub fn delete_detected(&mut self, keys: &[String]) {
+        let mut changed = false;
+        for k in keys {
+            if self.detected.remove(k).is_some() {
+                changed = true;
+            }
+            self.prescan_done_keys.remove(k);
+        }
+        if changed {
+            self.last_scan_key.clear();
+            self.dirty = true;
+            self.save();
+        }
+    }
+
+    pub fn clear_all_detected(&mut self) {
+        if !self.detected.is_empty() {
+            self.detected.clear();
+            self.prescan_done_keys.clear();
+            self.last_scan_key.clear();
+            self.dirty = true;
+            self.save();
+        }
+    }
+
+    pub fn rule_entries(&self) -> Vec<SkipRuleEntry> {
+        let mut out = Vec::new();
+        let mut push_map = |scope: ScopeTag, map: &HashMap<String, Vec<SkipRange>>| {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            for k in keys {
+                if let Some(list) = map.get(k)
+                    && !list.is_empty()
+                {
+                    let has_sig = list
+                        .iter()
+                        .any(|r| r.sig.as_ref().is_some_and(SkipSignature::is_usable));
+                    let ranges: Vec<(f64, f64)> = list.iter().map(|r| (r.start, r.end)).collect();
+                    out.push(SkipRuleEntry {
+                        scope,
+                        key: k.clone(),
+                        range_count: list.len(),
+                        has_sig,
+                        ranges,
+                    });
+                }
+            }
+        };
+        push_map(ScopeTag::Similar, &self.per_similar);
+        push_map(ScopeTag::File, &self.per_file);
+        push_map(ScopeTag::Folder, &self.per_folder);
+        out
+    }
+
+    pub fn delete_rules(&mut self, items: &[(ScopeTag, String)]) {
+        let mut changed = false;
+        for (scope, key) in items {
+            let map = match scope {
+                ScopeTag::Similar => &mut self.per_similar,
+                ScopeTag::File => &mut self.per_file,
+                ScopeTag::Folder => &mut self.per_folder,
+            };
+            if map.remove(key).is_some() {
+                changed = true;
+            }
+            if self.ref_durations.remove(key).is_some() {
+                changed = true;
+            }
+        }
+        if changed {
+            self.cancel_scan();
+            self.prescan_gen.fetch_add(1, Ordering::Relaxed);
+            self.prescan_active = None;
+            self.prescan_done_keys.clear();
+            self.dirty = true;
+            self.save();
+        }
+    }
+
+    pub fn clear_all_rules(&mut self) {
+        if !self.per_file.is_empty()
+            || !self.per_similar.is_empty()
+            || !self.per_folder.is_empty()
+            || !self.ref_durations.is_empty()
+        {
+            self.per_file.clear();
+            self.per_similar.clear();
+            self.per_folder.clear();
+            self.ref_durations.clear();
+            self.detected.clear();
+            self.cancel_scan();
+            self.prescan_gen.fetch_add(1, Ordering::Relaxed);
+            self.prescan_active = None;
+            self.prescan_done_keys.clear();
+            self.dirty = true;
+            self.save();
+        }
     }
 
     pub fn toggle_open(
@@ -2569,4 +2932,12 @@ pub fn build_skip_chapters(skip_ranges: &[(f64, f64)], duration: f64) -> Vec<Ski
     }
 
     out
+}
+
+impl Drop for SkipManager {
+    fn drop(&mut self) {
+        self.prescan_stop.store(true, Ordering::Relaxed);
+        self.scan_gen.fetch_add(1, Ordering::Relaxed);
+        self.prescan_gen.fetch_add(1, Ordering::Relaxed);
+    }
 }

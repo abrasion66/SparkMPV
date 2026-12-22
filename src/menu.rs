@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 static MENU_BLOCKS_CLICKS: AtomicBool = AtomicBool::new(false);
 pub fn is_menu_blocking_clicks() -> bool {
-    MENU_BLOCKS_CLICKS.load(Ordering::Relaxed)
+    MENU_BLOCKS_CLICKS.load(Ordering::Relaxed) || crate::cleanup::is_open()
 }
 
 use crate::config::AppConfig;
@@ -88,6 +88,7 @@ pub enum MenuAction {
     SetWindowed,
     SetOverlay,
     SetFullscreen,
+    OpenCleanup,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -526,6 +527,13 @@ impl MenuBar {
                     },
                 );
                 crate::osd::menu_ui(ui, lang, config);
+                if ui
+                    .button(format!("🧹 {}", lang.entry("Cleanup").label))
+                    .clicked()
+                {
+                    action = Some(MenuAction::OpenCleanup);
+                    ui.close();
+                }
                 ui.separator();
                 ui.menu_button(
                     format!("⏰ {}", lang.entry("Auto-quit").label),

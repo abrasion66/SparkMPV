@@ -18,6 +18,7 @@ pub struct UnifiedBarOutcome {
     pub dropped_on_playlist: bool,
     pub seeked_to: Option<f64>,
     pub skip_chapter_picked: Option<crate::skip::SkipChapterEntry>,
+    pub hover_preview: Option<(f64, Pos2, Rect, f64)>,
 }
 
 pub struct FullscreenControls {
@@ -167,6 +168,7 @@ impl FullscreenControls {
             dropped_on_playlist: false,
             seeked_to: None,
             skip_chapter_picked: None,
+            hover_preview: None,
         };
 
         let (pos, dur) = if is_playing {
@@ -193,7 +195,7 @@ impl FullscreenControls {
 
                 let dur_reserve = if dur >= 3600.0 { 66.0 } else { 48.0 };
                 let bar_w = (ui.available_width() - dur_reserve - 8.0).max(80.0);
-                if let Some(new_pos) = ControlsPane::draw_progress_bar_with_skips(
+                let pb_out = ControlsPane::draw_progress_bar_interactive(
                     ui,
                     bar_w,
                     pos,
@@ -202,9 +204,13 @@ impl FullscreenControls {
                     skip_ranges,
                     skip_active,
                     skip_preview_dur,
-                ) {
+                );
+                if let Some(new_pos) = pb_out.seek_to {
                     let _ = mpv.set_property("time-pos", new_pos);
                     outcome.seeked_to = Some(new_pos);
+                }
+                if let Some((ht, hpos, trect)) = pb_out.hover {
+                    outcome.hover_preview = Some((ht, hpos, trect, dur));
                 }
 
                 ui.label(
@@ -230,6 +236,16 @@ impl FullscreenControls {
                     outcome.action = Some(ControlAction::Prev);
                 }
 
+                if ControlsPane::draw_transport_button(
+                    ui,
+                    Vec2::new(30.0, 26.0),
+                    TransportIcon::PrevChapter,
+                    btn_bg,
+                    accent_cyan(),
+                ) {
+                    outcome.action = Some(ControlAction::PrevChapter);
+                }
+
                 let (play_icon, play_bg) = if is_playing && !is_paused {
                     (TransportIcon::Pause, accent_purple())
                 } else {
@@ -253,6 +269,16 @@ impl FullscreenControls {
                     accent_red(),
                 ) {
                     outcome.action = Some(ControlAction::Stop);
+                }
+
+                if ControlsPane::draw_transport_button(
+                    ui,
+                    Vec2::new(30.0, 26.0),
+                    TransportIcon::NextChapter,
+                    btn_bg,
+                    accent_cyan(),
+                ) {
+                    outcome.action = Some(ControlAction::NextChapter);
                 }
 
                 if ControlsPane::draw_transport_button(
@@ -712,6 +738,7 @@ impl FullscreenControls {
                 dropped_on_playlist: false,
                 seeked_to: None,
                 skip_chapter_picked: None,
+                hover_preview: None,
             };
         }
 
@@ -726,6 +753,7 @@ impl FullscreenControls {
             dropped_on_playlist: false,
             seeked_to: None,
             skip_chapter_picked: None,
+            hover_preview: None,
         };
 
         egui::Area::new(egui::Id::unique("fullscreen_overlay_controls"))

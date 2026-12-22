@@ -12,17 +12,27 @@ pub enum ControlAction {
     Stop,
     Prev,
     Next,
+    PrevChapter,
+    NextChapter,
 }
 
 #[derive(Clone, Copy)]
 pub enum TransportIcon {
     Prev,
+    PrevChapter,
     Play,
     Pause,
     Stop,
+    NextChapter,
     Next,
     Fullscreen,
     Speaker { muted: bool },
+}
+
+#[derive(Clone, Copy)]
+pub struct ProgressBarOutput {
+    pub seek_to: Option<f64>,
+    pub hover: Option<(f64, Pos2, Rect)>,
 }
 
 pub struct ControlsPane {
@@ -182,6 +192,52 @@ impl ControlsPane {
                     painter.line_segment([Pos2::new(c.x + r * 0.9, c.y - r * 0.75), Pos2::new(c.x + r * 0.9, c.y + r * 0.75)], st);
                 }
             }
+            TransportIcon::PrevChapter => {
+                let bar =
+                    Rect::from_center_size(Pos2::new(c.x - r * 0.85, c.y), Vec2::new(1.8, r * 1.8));
+                painter.rect_filled(bar, CornerRadius::ZERO, fg_color);
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(c.x - r * 0.60, c.y),
+                        Pos2::new(c.x + r * 0.15, c.y - r * 0.82),
+                        Pos2::new(c.x + r * 0.15, c.y + r * 0.82),
+                    ],
+                    fg_color,
+                    Stroke::NONE,
+                ));
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(c.x + r * 0.10, c.y),
+                        Pos2::new(c.x + r * 0.88, c.y - r * 0.82),
+                        Pos2::new(c.x + r * 0.88, c.y + r * 0.82),
+                    ],
+                    fg_color,
+                    Stroke::NONE,
+                ));
+            }
+            TransportIcon::NextChapter => {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(c.x - r * 0.88, c.y - r * 0.82),
+                        Pos2::new(c.x - r * 0.10, c.y),
+                        Pos2::new(c.x - r * 0.88, c.y + r * 0.82),
+                    ],
+                    fg_color,
+                    Stroke::NONE,
+                ));
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(c.x - r * 0.15, c.y - r * 0.82),
+                        Pos2::new(c.x + r * 0.60, c.y),
+                        Pos2::new(c.x - r * 0.15, c.y + r * 0.82),
+                    ],
+                    fg_color,
+                    Stroke::NONE,
+                ));
+                let bar =
+                    Rect::from_center_size(Pos2::new(c.x + r * 0.85, c.y), Vec2::new(1.8, r * 1.8));
+                painter.rect_filled(bar, CornerRadius::ZERO, fg_color);
+            }
         }
 
         resp.clicked()
@@ -210,6 +266,31 @@ impl ControlsPane {
         skip_active: bool,
         skip_dur: f64,
     ) -> Option<f64> {
+        Self::draw_progress_bar_interactive(
+            ui,
+            width,
+            pos,
+            dur,
+            is_playing,
+            skip_ranges,
+            skip_active,
+            skip_dur,
+        )
+        .seek_to
+    }
+
+    /// Barre de progression avec plages Skip et coordonnées de survol pour la miniature.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_progress_bar_interactive(
+        ui: &mut egui::Ui,
+        width: f32,
+        pos: f64,
+        dur: f64,
+        is_playing: bool,
+        skip_ranges: &[(f64, f64)],
+        skip_active: bool,
+        skip_dur: f64,
+    ) -> ProgressBarOutput {
         let height = 18.0;
         let sense = if is_playing && dur > 0.0 {
             egui::Sense::click_and_drag()
@@ -291,18 +372,40 @@ impl ControlsPane {
         painter.circle_filled(knob_center, knob_radius, text_main());
         painter.circle_stroke(knob_center, knob_radius, Stroke::new(1.5, accent_purple()));
 
-        // Interaction de recherche (seek)
+        // Indicateur vertical de survol pour la prévisualisation rapide
+        let mut hover = None;
         if is_playing
+            && dur > 0.0
+            && (resp.hovered() || resp.dragged())
+            && !crate::menu::is_menu_blocking_clicks()
+            && let Some(pointer_pos) = resp.hover_pos().or_else(|| resp.interact_pointer_pos())
+        {
+            let clamped_x = pointer_pos.x.clamp(track_rect.left(), track_rect.right());
+            let t = ((clamped_x - track_rect.left()) / track_rect.width()).clamp(0.0, 1.0) as f64;
+            painter.line_segment(
+                [
+                    Pos2::new(clamped_x, track_rect.top() - 4.0),
+                    Pos2::new(clamped_x, track_rect.bottom() + 4.0),
+                ],
+                Stroke::new(1.5, text_main().linear_multiply(0.85)),
+            );
+            hover = Some((t * dur, Pos2::new(clamped_x, rect.center().y), track_rect));
+        }
+
+        // Interaction de recherche (seek)
+        let seek_to = if is_playing
             && dur > 0.0
             && (resp.clicked() || resp.dragged())
             && let Some(pointer_pos) = resp.interact_pointer_pos()
         {
             let t =
                 ((pointer_pos.x - track_rect.left()) / track_rect.width()).clamp(0.0, 1.0) as f64;
-            return Some(t * dur);
-        }
+            Some(t * dur)
+        } else {
+            None
+        };
 
-        None
+        ProgressBarOutput { seek_to, hover }
     }
 
     pub fn draw_speed_control(ui: &mut egui::Ui, mpv: &Mpv, btn_bg: Color32) {
@@ -379,6 +482,8 @@ impl ControlsPane {
         skip_ranges: &[(f64, f64)],
         skip_active: bool,
         skip_dur: f64,
+        hover_out: &mut Option<(f64, Pos2, Rect, f64)>,
+        seek_out: &mut Option<f64>,
     ) -> Option<ControlAction> {
         let mut action = None;
         let btn_bg = bg_dark();
@@ -417,7 +522,7 @@ impl ControlsPane {
                         );
 
                         let bar_w = (ui.available_width() - 48.0).max(60.0);
-                        if let Some(new_pos) = Self::draw_progress_bar_with_skips(
+                        let pb_out = Self::draw_progress_bar_interactive(
                             ui,
                             bar_w,
                             pos,
@@ -426,8 +531,13 @@ impl ControlsPane {
                             skip_ranges,
                             skip_active,
                             skip_dur,
-                        ) {
+                        );
+                        if let Some(new_pos) = pb_out.seek_to {
                             let _ = mpv.set_property("time-pos", new_pos);
+                            *seek_out = Some(new_pos);
+                        }
+                        if let Some((ht, hpos, trect)) = pb_out.hover {
+                            *hover_out = Some((ht, hpos, trect, dur));
                         }
 
                         ui.label(
@@ -441,12 +551,22 @@ impl ControlsPane {
                     ui.horizontal(|ui| {
                         if Self::draw_transport_button(
                             ui,
-                            Vec2::new(30.0, 24.0),
+                            Vec2::new(26.0, 24.0),
                             TransportIcon::Prev,
                             btn_bg,
                             text_main(),
                         ) {
                             action = Some(ControlAction::Prev);
+                        }
+
+                        if Self::draw_transport_button(
+                            ui,
+                            Vec2::new(26.0, 24.0),
+                            TransportIcon::PrevChapter,
+                            btn_bg,
+                            accent_cyan(),
+                        ) {
+                            action = Some(ControlAction::PrevChapter);
                         }
 
                         let (play_icon, play_bg) = if is_playing && !is_paused {
@@ -456,7 +576,7 @@ impl ControlsPane {
                         };
                         if Self::draw_transport_button(
                             ui,
-                            Vec2::new(38.0, 24.0),
+                            Vec2::new(34.0, 24.0),
                             play_icon,
                             play_bg,
                             bg_dark(),
@@ -466,7 +586,7 @@ impl ControlsPane {
 
                         if Self::draw_transport_button(
                             ui,
-                            Vec2::new(30.0, 24.0),
+                            Vec2::new(26.0, 24.0),
                             TransportIcon::Stop,
                             btn_bg,
                             accent_red(),
@@ -476,7 +596,17 @@ impl ControlsPane {
 
                         if Self::draw_transport_button(
                             ui,
-                            Vec2::new(30.0, 24.0),
+                            Vec2::new(26.0, 24.0),
+                            TransportIcon::NextChapter,
+                            btn_bg,
+                            accent_cyan(),
+                        ) {
+                            action = Some(ControlAction::NextChapter);
+                        }
+
+                        if Self::draw_transport_button(
+                            ui,
+                            Vec2::new(26.0, 24.0),
                             TransportIcon::Next,
                             btn_bg,
                             text_main(),

@@ -216,6 +216,25 @@ osd_clock_analog = {}
             self.save_timestamps();
         }
     }
+
+    pub fn delete_timestamps(&mut self, keys: &[String]) {
+        let mut changed = false;
+        for k in keys {
+            if self.timestamps.remove(k).is_some() {
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_timestamps();
+        }
+    }
+
+    pub fn clear_all_timestamps(&mut self) {
+        if !self.timestamps.is_empty() {
+            self.timestamps.clear();
+            self.save_timestamps();
+        }
+    }
 }
 
 impl AppConfig {
