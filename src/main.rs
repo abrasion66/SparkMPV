@@ -112,6 +112,8 @@ struct BgPlaylistState {
     quit_at_time: Option<(u8, u8)>,
     quit_skip_min: Option<(i32, i32)>,
     cleared_paths: Vec<PathBuf>,
+    pending_ipc_sync: Option<(usize, PathBuf, std::time::Instant)>,
+    pending_ipc_focus: bool,
     shutdown: bool,
 }
 
@@ -246,6 +248,7 @@ pub struct SparkPlayerApp {
     pending_video_click_at: Option<std::time::Instant>,
     timeline_preview: TimelinePreview,
     cleanup: cleanup::CleanupWindow,
+    _ipc_server: Option<instance::IpcServer>,
 }
 
 impl SparkPlayerApp {
@@ -335,6 +338,8 @@ impl SparkPlayerApp {
             quit_at_time: None,
             quit_skip_min: None,
             cleared_paths: Vec::new(),
+            pending_ipc_sync: None,
+            pending_ipc_focus: false,
             shutdown: false,
         }));
 
@@ -576,6 +581,66 @@ impl SparkPlayerApp {
             });
         }
 
+        let ipc_server = {
+            let mpv_ipc = Arc::clone(&mpv);
+            let inhib_ipc = Arc::clone(&inhibitor);
+            let bg_ipc = Arc::clone(&bg_playlist);
+            let ctx_ipc = egui_ctx.clone();
+            instance::IpcServer::start(move |cmd| {
+                if cmd.files.is_empty() {
+                    return;
+                }
+                let first_path = cmd.files[0].clone();
+                let (start_idx, items_snapshot) = {
+                    let Ok(mut state) = bg_ipc.lock() else {
+                        return;
+                    };
+                    let idx = if cmd.replace {
+                        state.items = cmd.files;
+                        0
+                    } else {
+                        let first_new = state.items.len();
+                        for path in cmd.files {
+                            if !state.items.contains(&path) {
+                                state.items.push(path);
+                            }
+                        }
+                        state
+                            .items
+                            .iter()
+                            .position(|p| p == &first_path)
+                            .unwrap_or(first_new.min(state.items.len().saturating_sub(1)))
+                    };
+                    state.items_hash = bg_items_hash(&state.items);
+                    state.current_index = Some(idx);
+                    state.current_path = Some(first_path.clone());
+                    state.next_index = None;
+                    state.pending_advance = None;
+                    state.pending_stop = false;
+                    state.pending_skip_osd = None;
+                    state.skip_active = false;
+                    state.skip_ranges.clear();
+                    state.skip_bypass = None;
+                    state.skip_bypass_seen_inside = false;
+                    state.skip_bypass_cleared = false;
+                    state.last_skip_at = None;
+                    state.last_switch_at = std::time::Instant::now();
+                    state.pending_ipc_sync =
+                        Some((idx, first_path.clone(), std::time::Instant::now()));
+                    state.pending_ipc_focus = true;
+                    (idx, state.items.clone())
+                };
+
+                // Persist playlist and start playback immediately even if the window is off-screen.
+                AppConfig::save_playlist_file(&items_snapshot, start_idx);
+                inhib_ipc.set_active(true);
+                let _ = mpv_ipc.set_property("start", "none");
+                let _ = mpv_ipc.command("loadfile", &[&first_path.to_string_lossy(), "replace"]);
+                let _ = mpv_ipc.set_property("pause", false);
+                ctx_ipc.request_repaint();
+            })
+        };
+
         let mut app = Self {
             mpv,
             inhibitor,
@@ -615,72 +680,31 @@ impl SparkPlayerApp {
             pending_video_click_at: None,
             timeline_preview: TimelinePreview::new(),
             cleanup: cleanup::CleanupWindow::new(),
+            _ipc_server: ipc_server,
         };
 
         if !cli.files.is_empty() {
-            if cli.single_file_direct() {
-                let path = &cli.files[0];
-                app.playlist.current_index = None;
-                let resume_pos = app
-                    .config
-                    .get_timestamp(path)
-                    .filter(|t| t.pos > 1.0)
-                    .map(|t| t.pos);
-                let own_dur = app
-                    .config
-                    .get_timestamp(path)
-                    .map(|t| t.duration)
-                    .filter(|&d| d > 0.5);
-                let start_check = resume_pos.unwrap_or(0.0);
-                if let Some((skip_to, label_key)) =
-                    app.skip.peek_autoskip(path, start_check, own_dur.unwrap_or(f64::INFINITY))
-                {
-                    let _ = app.mpv.set_property("start", format!("{skip_to:.3}"));
-                    app.pending_start_reset = Some((
-                        detect::resolve_real_path(path),
-                        std::time::Instant::now(),
-                    ));
-                    app.pending_seek = None;
-                    app.last_saved_pos = skip_to;
-                    app.show_osd(
-                        format!("⏭ {}", app.lang.entry(label_key).label),
-                        None,
-                        accent_orange(),
-                    );
-                } else {
-                    let _ = app.mpv.set_property("start", "none");
-                    app.pending_start_reset = None;
-                    app.pending_seek = resume_pos;
-                    app.last_saved_pos = -1.0;
-                }
-                let _ = app
-                    .mpv
-                    .command("loadfile", &[&path.to_string_lossy(), "replace"]);
-                let _ = app.mpv.set_property("pause", false);
-                app.player.is_paused = false;
-            } else {
-                let start_idx = if cli.append {
-                    let first_new = app.playlist.items.len();
-                    let first_path = cli.files[0].clone();
-                    for path in cli.files {
-                        if !app.playlist.items.contains(&path) {
-                            app.playlist.items.push(path);
-                        }
+            let start_idx = if cli.append {
+                let first_new = app.playlist.items.len();
+                let first_path = cli.files[0].clone();
+                for path in cli.files {
+                    if !app.playlist.items.contains(&path) {
+                        app.playlist.items.push(path);
                     }
-                    app.playlist
-                        .items
-                        .iter()
-                        .position(|p| p == &first_path)
-                        .unwrap_or(first_new.min(app.playlist.items.len().saturating_sub(1)))
-                } else {
-                    app.playlist.items = cli.files;
-                    0
-                };
-                app.playlist.selected_idx = start_idx;
-                app.config
-                    .save_playlist(&app.playlist.items, app.playlist.selected_idx);
-                app.play_index(start_idx);
-            }
+                }
+                app.playlist
+                    .items
+                    .iter()
+                    .position(|p| p == &first_path)
+                    .unwrap_or(first_new.min(app.playlist.items.len().saturating_sub(1)))
+            } else {
+                app.playlist.items = cli.files;
+                0
+            };
+            app.playlist.selected_idx = start_idx;
+            app.config
+                .save_playlist(&app.playlist.items, app.playlist.selected_idx);
+            app.play_index(start_idx);
         } else if !app.playlist.items.is_empty() {
             let idx = app
                 .playlist
@@ -1048,13 +1072,26 @@ impl SparkPlayerApp {
     }
 
     fn play_direct_file(&mut self, path: PathBuf) {
-        let idx = if let Some(pos) = self.playlist.items.iter().position(|p| p == &path) {
-            pos
-        } else {
-            let new_idx = self.playlist.items.len();
-            self.playlist.items.push(path);
-            new_idx
+        self.play_direct_files(vec![path]);
+    }
+
+    fn play_direct_files(&mut self, files: Vec<PathBuf>) {
+        let Some(first_path) = files.first().cloned() else {
+            return;
         };
+        let first_new = self.playlist.items.len();
+        for path in files {
+            if !self.playlist.items.contains(&path) {
+                self.playlist.items.push(path);
+            }
+        }
+        let idx = self
+            .playlist
+            .items
+            .iter()
+            .position(|p| p == &first_path)
+            .unwrap_or(first_new.min(self.playlist.items.len().saturating_sub(1)));
+        self.playlist.selected_idx = idx;
         self.config.save_playlist(&self.playlist.items, idx);
         self.play_index(idx);
     }
@@ -1333,7 +1370,7 @@ impl SparkPlayerApp {
         }
     }
 
-    fn sync_bg_playlist_state(&mut self) -> bool {
+    fn sync_bg_playlist_state(&mut self, ctx: Option<&egui::Context>) -> bool {
         let now_hm = osd::local_hour_min();
         if self
             .menu
@@ -1352,6 +1389,9 @@ impl SparkPlayerApp {
             pending_skip_osd,
             skip_bypass_cleared,
             bg_next,
+            ipc_sync,
+            ipc_focus,
+            ipc_items,
         ) = {
             let Ok(mut state) = self.bg_playlist.lock() else {
                 return false;
@@ -1363,6 +1403,13 @@ impl SparkPlayerApp {
             let pending_skip_osd = state.pending_skip_osd.take();
             let skip_bypass_cleared = std::mem::take(&mut state.skip_bypass_cleared);
             let bg_next = state.next_index;
+            let ipc_sync = state.pending_ipc_sync.take();
+            let ipc_focus = std::mem::take(&mut state.pending_ipc_focus);
+            let ipc_items = if ipc_sync.is_some() {
+                Some(state.items.clone())
+            } else {
+                None
+            };
             (
                 cleared,
                 pending_adv,
@@ -1371,6 +1418,9 @@ impl SparkPlayerApp {
                 pending_skip_osd,
                 skip_bypass_cleared,
                 bg_next,
+                ipc_sync,
+                ipc_focus,
+                ipc_items,
             )
         };
 
@@ -1407,7 +1457,40 @@ impl SparkPlayerApp {
             );
         }
 
-        if pending_stop {
+        if let Some((idx, target_path, loaded_at)) = ipc_sync {
+            if let Some(items) = ipc_items {
+                self.playlist.items = items;
+            }
+            let resolved_idx = if self.playlist.items.get(idx) == Some(&target_path) {
+                idx
+            } else {
+                self.playlist
+                    .items
+                    .iter()
+                    .position(|p| p == &target_path)
+                    .unwrap_or(idx.min(self.playlist.items.len().saturating_sub(1)))
+            };
+            self.playlist.current_index = Some(resolved_idx);
+            self.playlist.selected_idx = resolved_idx;
+            self.playlist.focus_selected();
+            self.playlist.next_shuffle_idx = None;
+            self.playlist.ensure_next_shuffle();
+            self.player.is_paused = false;
+            self.pending_start_reset = None;
+            self.last_saved_pos = -1.0;
+            self.pending_seek = if loaded_at.elapsed().as_millis() < 2000 {
+                self.config
+                    .get_timestamp(&target_path)
+                    .filter(|t| t.pos > 1.0)
+                    .map(|t| t.pos)
+            } else {
+                None
+            };
+            self.skip.reset_skip_guard();
+            self.skip.clear_bypass();
+            self.skip.cancel_scan();
+            self.config.save_playlist(&self.playlist.items, resolved_idx);
+        } else if pending_stop {
             self.pending_start_reset = None;
             self.skip.cancel_scan();
             self.skip.reset_skip_guard();
@@ -1441,6 +1524,14 @@ impl SparkPlayerApp {
                 self.skip.clear_bypass();
                 self.skip.cancel_scan();
             }
+        }
+
+        if ipc_focus
+            && let Some(ctx) = ctx
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint();
         }
 
         self.push_bg_playlist_state(false);
@@ -1793,7 +1884,7 @@ impl SparkPlayerApp {
     }
 
     fn sync_playback_state(&mut self, ctx: &egui::Context) {
-        if self.sync_bg_playlist_state() {
+        if self.sync_bg_playlist_state(Some(ctx)) {
             self.quit_app(ctx);
             return;
         }
@@ -1830,10 +1921,19 @@ impl SparkPlayerApp {
             }
         }
         if let Some(seek_target) = self.pending_seek {
+            let mpv_ready = self
+                .playlist
+                .current_index
+                .and_then(|idx| self.playlist.items.get(idx))
+                .is_none_or(|cur_p| {
+                    !raw_mpv_path.is_empty()
+                        && detect::resolve_real_path(std::path::Path::new(&raw_mpv_path))
+                            == detect::resolve_real_path(cur_p)
+                });
             let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
             let cur_pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
             let seeking = self.mpv.get_property::<bool>("seeking").unwrap_or(false);
-            if dur > 0.0 && !seeking {
+            if mpv_ready && dur > 0.0 && !seeking {
                 if cur_pos < 1.5 {
                     let effective_target = if let Some(path) = self.current_media_path()
                         && let Some((skip_to, label_key)) =
@@ -1871,10 +1971,23 @@ impl SparkPlayerApp {
         }
 
         if let Some(idx) = self.playlist.current_index {
-            let eof = self
-                .mpv
-                .get_property::<bool>("eof-reached")
+            // Ignore stale eof-reached from the previous file while libmpv completes an async loadfile.
+            let recently_switched = self
+                .bg_playlist
+                .lock()
+                .map(|s| s.last_switch_at.elapsed().as_millis() < 800)
                 .unwrap_or(false);
+            let mpv_matches_current = self.playlist.items.get(idx).is_some_and(|cur_p| {
+                !raw_mpv_path.is_empty()
+                    && detect::resolve_real_path(std::path::Path::new(&raw_mpv_path))
+                        == detect::resolve_real_path(cur_p)
+            });
+            let eof = !recently_switched
+                && mpv_matches_current
+                && self
+                    .mpv
+                    .get_property::<bool>("eof-reached")
+                    .unwrap_or(false);
             if eof {
                 if let Some(path) = self.playlist.items.get(idx).cloned() {
                     self.config.clear_timestamp(&path);
@@ -2837,8 +2950,8 @@ impl SparkPlayerApp {
                         });
                     if drop_hover && ui.input(|i| i.pointer.primary_released()) {
                         let files = std::mem::take(&mut self.explorer.dragged_files);
-                        if let Some(first) = files.into_iter().next() {
-                            self.play_direct_file(first);
+                        if !files.is_empty() {
+                            self.play_direct_files(files);
                         }
                     }
 
@@ -2967,7 +3080,7 @@ impl SparkPlayerApp {
 impl Drop for SparkPlayerApp {
     fn drop(&mut self) {
         self.inhibitor.set_active(false);
-        let _ = self.sync_bg_playlist_state();
+        let _ = self.sync_bg_playlist_state(None);
         if let Ok(mut state) = self.bg_playlist.lock() {
             state.shutdown = true;
         }
@@ -3394,8 +3507,8 @@ impl eframe::App for SparkPlayerApp {
                         });
                     if player_drop_hover && ui.input(|i| i.pointer.primary_released()) {
                         let files = std::mem::take(&mut self.explorer.dragged_files);
-                        if let Some(first) = files.into_iter().next() {
-                            self.play_direct_file(first);
+                        if !files.is_empty() {
+                            self.play_direct_files(files);
                         }
                     }
 
@@ -3558,12 +3671,6 @@ pub struct CliArgs {
     pub show_help: bool,
 }
 
-impl CliArgs {
-    pub fn single_file_direct(&self) -> bool {
-        !self.append && !self.from_dir && self.files.len() == 1
-    }
-}
-
 fn decode_file_uri(raw: &str) -> String {
     let Some(rest) = raw.strip_prefix("file://") else {
         return raw.to_string();
@@ -3621,7 +3728,7 @@ fn parse_cli_args() -> CliArgs {
     let mut explicit_dirs: Vec<PathBuf> = Vec::new();
     let mut raw_paths: Vec<String> = Vec::new();
     let mut recursive = false;
-    let mut append = false;
+    let mut append = true;
     let mut show_help = false;
     let mut after_double_dash = false;
     let mut args = std::env::args().skip(1);
@@ -3643,6 +3750,16 @@ fn parse_cli_args() -> CliArgs {
                 }
                 "-a" | "--append" => {
                     append = true;
+                    continue;
+                }
+                "--replace" => {
+                    append = false;
+                    continue;
+                }
+                "-f" | "--file" => {
+                    if let Some(file_arg) = args.next() {
+                        raw_paths.push(file_arg);
+                    }
                     continue;
                 }
                 "-d" | "--dir" | "--playlist" => {
@@ -3803,16 +3920,25 @@ fn main() -> eframe::Result {
             "Usage: sparkmpv [OPTIONS] [FILE | DIR ...]\n\
              \n\
              Options:\n\
-             \t-d, --dir, --playlist <DIR>   Load all media files in DIR as playlist\n\
+             \t-f, --file <FILE>             Add a media file to the end of the playlist and play (repeatable)\n\
+             \t-d, --dir, --playlist <DIR>   Load all media files in DIR\n\
              \t-r, --recursive               Include subdirectories when loading a DIR\n\
-             \t-a, --append                  Append to existing playlist instead of replacing\n\
+             \t-a, --append                  Append to existing playlist and play (default)\n\
+             \t--replace                     Replace existing playlist instead of appending\n\
              \t-h, --help                    Show this help message"
         );
         return Ok(());
     }
 
     let already_running = instance::has_running_instance();
-    let (init_size, min_size) = if already_running {
+    if already_running
+        && !cli.files.is_empty()
+        && instance::try_send_files(&cli.files, cli.append)
+    {
+        return Ok(());
+    }
+    let show_instance_warning = already_running && cli.files.is_empty();
+    let (init_size, min_size) = if show_instance_warning {
         ([460.0, 195.0], [380.0, 165.0])
     } else {
         ([1280.0, 760.0], [840.0, 520.0])
@@ -3832,7 +3958,7 @@ fn main() -> eframe::Result {
         "SPARK-MPV",
         options,
         Box::new(move |cc| {
-            if already_running {
+            if show_instance_warning {
                 let config = AppConfig::load();
                 set_active_theme(&config.theme);
                 setup_theme(&cc.egui_ctx);

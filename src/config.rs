@@ -280,6 +280,10 @@ impl AppConfig {
     }
 
     pub fn save_playlist(&self, items: &[PathBuf], selected_idx: usize) {
+        Self::save_playlist_file(items, selected_idx);
+    }
+
+    pub fn save_playlist_file(items: &[PathBuf], selected_idx: usize) {
         let mut lines = vec![
             String::from("# Spark-MPV Saved Playlist"),
             format!("# selected = {}", selected_idx),
