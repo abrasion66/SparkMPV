@@ -58,6 +58,9 @@ impl ControlsPane {
     }
 
     pub fn handle_keyboard(&mut self, i: &egui::InputState, mpv: &Mpv) {
+        if i.modifiers.ctrl || i.modifiers.alt || i.modifiers.command {
+            return;
+        }
         if i.key_pressed(Key::ArrowLeft) {
             let _ = mpv.command("seek", &["-5", "relative"]);
         }

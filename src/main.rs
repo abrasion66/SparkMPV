@@ -1481,25 +1481,121 @@ impl SparkPlayerApp {
         let dur = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
         let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
 
-        // Prefer native container chapters if present; otherwise use homemade skip chapters.
-        if !self.other.chapters.is_empty() {
-            let mut sorted: Vec<(f64, &str)> = self
-                .other
-                .chapters
-                .iter()
-                .map(|c| (c.time_sec, c.title.as_str()))
-                .collect();
-            sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        enum UnifiedChapter {
+            Native {
+                start: f64,
+                title: String,
+                skip_range: Option<(f64, f64)>,
+            },
+            Skip(skip::SkipChapterEntry),
+        }
 
-            let found = if dir > 0 {
-                sorted.iter().find(|(t, _)| *t > pos + 0.75)
+        impl UnifiedChapter {
+            fn start(&self) -> f64 {
+                match self {
+                    UnifiedChapter::Native { start, .. } => *start,
+                    UnifiedChapter::Skip(e) => e.start,
+                }
+            }
+        }
+
+        let skip_ranges = self.skip.effective_ranges(Some(&path));
+        let skip_chapters = skip::build_skip_chapters(&skip_ranges, dur);
+
+        // Start from homemade chapters (including every skip zone with its force-watch range).
+        let mut unified: Vec<UnifiedChapter> = skip_chapters
+            .into_iter()
+            .map(UnifiedChapter::Skip)
+            .collect();
+
+        // Merge native container chapters without ever dropping or hiding a skip-zone chapter.
+        for ch in &self.other.chapters {
+            let t = ch.time_sec.max(0.0);
+            let hits_skip_start = unified.iter().any(|u| match u {
+                UnifiedChapter::Skip(e) => e.is_skip_zone() && (e.start - t).abs() <= 0.5,
+                _ => false,
+            });
+            if hits_skip_start {
+                continue;
+            }
+            // Replace a non-skip homemade label sitting at the exact same timestamp with the native title.
+            if let Some(pos_idx) = unified.iter().position(|u| match u {
+                UnifiedChapter::Skip(e) => !e.is_skip_zone() && (e.start - t).abs() <= 0.5,
+                _ => false,
+            }) {
+                let inside_skip = skip_ranges
+                    .iter()
+                    .copied()
+                    .find(|&(s, e)| t >= (s - 0.15).max(0.0) && t < e - 0.35);
+                unified[pos_idx] = UnifiedChapter::Native {
+                    start: t,
+                    title: ch.title.clone(),
+                    skip_range: inside_skip,
+                };
+                continue;
+            }
+            // Avoid duplicate native chapters at identical timestamps.
+            if unified.iter().any(|u| (u.start() - t).abs() <= 0.25) {
+                continue;
+            }
+            let inside_skip = skip_ranges
+                .iter()
+                .copied()
+                .find(|&(s, e)| t >= (s - 0.15).max(0.0) && t < e - 0.35);
+            unified.push(UnifiedChapter::Native {
+                start: t,
+                title: ch.title.clone(),
+                skip_range: inside_skip,
+            });
+        }
+
+        unified.sort_by(|a, b| a.start().total_cmp(&b.start()));
+
+        if unified.is_empty() {
+            self.show_osd(self.lang.entry("No chapters").label, None, accent_orange());
+            return;
+        }
+
+        // Always navigate strictly from the current chapter index to the exact start of prev/next chapter.
+        let cur_idx = unified.iter().rposition(|c| c.start() <= pos + 0.5);
+        let target_idx = if dir > 0 {
+            match cur_idx {
+                Some(i) if i + 1 < unified.len() => Some(i + 1),
+                None => Some(0),
+                _ => None,
+            }
+        } else {
+            cur_idx.and_then(|i| i.checked_sub(1))
+        };
+
+        let Some(idx) = target_idx else {
+            let msg = if dir > 0 {
+                self.lang.entry("No next chapter").label
             } else {
-                sorted.iter().rev().find(|(t, _)| *t < pos - 1.5)
+                self.lang.entry("No previous chapter").label
             };
-            let target = found.map(|(t, title)| (*t, (*title).to_string()));
-            if let Some((t, title)) = target {
+            self.show_osd(msg, None, accent_orange());
+            return;
+        };
+
+        match &unified[idx] {
+            UnifiedChapter::Skip(entry) => {
+                self.jump_to_chapter_entry(*entry);
+            }
+            UnifiedChapter::Native {
+                start,
+                title,
+                skip_range,
+            } => {
+                let t = *start;
+                let accent = if let Some((s, e)) = *skip_range {
+                    self.skip.force_watch_range(s, e);
+                    accent_orange()
+                } else {
+                    self.skip.clear_bypass();
+                    accent_purple()
+                };
                 self.pending_seek = None;
-                self.skip.clear_bypass();
                 self.seek_exact(t);
                 let _ = self.mpv.set_property("pause", false);
                 self.player.is_paused = false;
@@ -1511,40 +1607,8 @@ impl SparkPlayerApp {
                 } else {
                     format!("{} ({})", title, ControlsPane::format_time(t))
                 };
-                self.show_osd(format!("▶ {}", label), None, accent_purple());
-            } else {
-                let msg = if dir > 0 {
-                    self.lang.entry("No next chapter").label
-                } else {
-                    self.lang.entry("No previous chapter").label
-                };
-                self.show_osd(msg, None, accent_orange());
+                self.show_osd(format!("▶ {}", label), None, accent);
             }
-            return;
-        }
-
-        let skip_ranges = self.skip.effective_ranges(Some(&path));
-        let chapters = skip::build_skip_chapters(&skip_ranges, dur);
-        if chapters.is_empty() {
-            self.show_osd(self.lang.entry("No chapters").label, None, accent_orange());
-            return;
-        }
-
-        let target = if dir > 0 {
-            chapters.iter().find(|c| c.start > pos + 0.75).copied()
-        } else {
-            chapters.iter().rev().find(|c| c.start < pos - 1.5).copied()
-        };
-        if let Some(entry) = target {
-            self.jump_to_chapter_entry(entry);
-        } else if dir < 0 {
-            self.jump_to_chapter_entry(chapters[0]);
-        } else {
-            self.show_osd(
-                self.lang.entry("No next chapter").label,
-                None,
-                accent_orange(),
-            );
         }
     }
 
@@ -1940,6 +2004,36 @@ impl SparkPlayerApp {
             return;
         }
 
+        // Global chapter navigation: Ctrl+Left / Ctrl+Right works everywhere
+        // (video, control bar, playlist, explorer, classic, 2×2 grid, overlay, fullscreen).
+        if !self.skip.open
+            && !self.cleanup.open
+            && !self.explorer.search.active
+            && !self.explorer.is_renaming()
+        {
+            let chapter_dir = ui.input_mut(|i| {
+                let ctrl_only = (i.modifiers.ctrl || i.modifiers.command)
+                    && !i.modifiers.alt
+                    && !i.modifiers.shift;
+                if !ctrl_only {
+                    return 0;
+                }
+                let mods = i.modifiers;
+                if i.consume_key(mods, Key::ArrowLeft) {
+                    -1
+                } else if i.consume_key(mods, Key::ArrowRight) {
+                    1
+                } else {
+                    0
+                }
+            });
+            if chapter_dir != 0 {
+                self.jump_relative_chapter(chapter_dir);
+                ui.ctx().request_repaint();
+                return;
+            }
+        }
+
         if self.skip.open {
             let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
             if esc {
@@ -2034,25 +2128,12 @@ impl SparkPlayerApp {
 
             if !ui.ctx().egui_wants_keyboard_input() {
                 let mut seek_dir_req: i8 = 0;
-                let mut chapter_dir_req: i32 = 0;
                 let mut vol_delta = 0.0_f64;
                 let mut toggle_mute = false;
                 let mut speed_delta = 0.0_f64;
                 let mut reset_speed = false;
 
                 ui.input(|i| {
-                    let ctrl_only = (i.modifiers.ctrl || i.modifiers.command)
-                        && !i.modifiers.alt
-                        && !i.modifiers.shift;
-                    if ctrl_only {
-                        if i.key_pressed(Key::ArrowLeft) {
-                            chapter_dir_req = -1;
-                        } else if i.key_pressed(Key::ArrowRight) {
-                            chapter_dir_req = 1;
-                        }
-                        return;
-                    }
-
                     let no_mod = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.command;
                     if !no_mod {
                         return;
@@ -2120,11 +2201,6 @@ impl SparkPlayerApp {
                 });
 
                 let mut changed = false;
-
-                if chapter_dir_req != 0 {
-                    self.jump_relative_chapter(chapter_dir_req);
-                    changed = true;
-                }
 
                 if seek_dir_req != 0 {
                     const SEEK_ESCALATE_WINDOW_SECS: f32 = 0.55;
@@ -2959,15 +3035,21 @@ impl eframe::App for SparkPlayerApp {
         };
 
         let current_path = self.current_media_path();
-        self.timeline_preview.sync(ui.ctx(), current_path.as_deref());
+        let has_video =
+            is_playing && self.mpv.get_property::<i64>("video-params/w").unwrap_or(0) > 0;
+        let cur_preview_dur = if is_playing {
+            self.mpv.get_property::<f64>("duration").unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        self.timeline_preview
+            .sync(ui.ctx(), current_path.as_deref(), cur_preview_dur, has_video);
         if self
             .cleanup
             .ui(ui.ctx(), ui.max_rect(), &mut self.config, &mut self.skip, &self.lang)
         {
             self.push_bg_playlist_state(false);
         }
-        let has_video =
-            is_playing && self.mpv.get_property::<i64>("video-params/w").unwrap_or(0) > 0;
         if self.fullscreen.mode != ViewMode::Normal {
             let preview_path = self.bar_preview_path();
             let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());

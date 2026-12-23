@@ -510,7 +510,7 @@ impl ExplorerPane {
             }
         }
 
-        if !self.search.active {
+        if !self.search.active && !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.command {
             if i.key_pressed(Key::ArrowLeft) && !crate::detect::is_library_mount(&self.current_dir) {
                 if let Some(parent) = self.current_dir.parent() {
                     self.navigate_to(parent.to_path_buf(), config);

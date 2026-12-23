@@ -1150,8 +1150,11 @@ impl PlayerPane {
         if ui.ctx().input(|i| i.focused) && response.hovered() {
             if !ui.ctx().egui_wants_keyboard_input() {
                 ui.ctx().input(|i| {
-                    if i.key_pressed(egui::Key::ArrowLeft) { let _ = self.mpv.command("seek", &["-5", "relative"]); }
-                    if i.key_pressed(egui::Key::ArrowRight) { let _ = self.mpv.command("seek", &["5", "relative"]); }
+                    let no_mod = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.command;
+                    if no_mod {
+                        if i.key_pressed(egui::Key::ArrowLeft) { let _ = self.mpv.command("seek", &["-5", "relative"]); }
+                        if i.key_pressed(egui::Key::ArrowRight) { let _ = self.mpv.command("seek", &["5", "relative"]); }
+                    }
                     if i.key_pressed(egui::Key::ArrowUp) { self.adjust_volume(5.0); }
                     if i.key_pressed(egui::Key::ArrowDown) { self.adjust_volume(-5.0); }
                     if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) { self.adjust_speed(0.1); }
