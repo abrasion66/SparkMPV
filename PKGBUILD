@@ -21,7 +21,7 @@ fi
 
 prepare() {
     mkdir -p "$srcdir/app"
-    cp -r "$startdir/Cargo.toml" "$startdir/Cargo.lock" "$startdir/../build.rs" "$startdir/src" "$startdir/assets" "$srcdir/app/"
+    cp -r "$startdir/Cargo.toml" "$startdir/Cargo.lock" "$startdir/build.rs" "$startdir/src" "$startdir/assets" "$srcdir/app/"
     [ -d "$startdir/language" ] && cp -r "$startdir/language" "$srcdir/app/" || true
 }
 
