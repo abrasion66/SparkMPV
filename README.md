@@ -8,6 +8,16 @@
 
 💡 **SparkMPV** is inspired by **SparkPlayer**, embracing its fast, modular, and keyboard-driven workflow.
 
+## 📸 Screenshots
+
+| **2×2 Grid Layout** | **Classic / Windowed View** |
+| :---: | :---: |
+| ![Tiles View](assets/screenshots/Tiles_View.png) | ![Classic MPC View](assets/screenshots/Classic_MPC_view.png) |
+
+| **Tracker & Audio Visualizer** |
+| :---: |
+| ![Tracker Render](assets/screenshots/Tracker_render.png) |
+
 ## ✨ Key Features
 
 - **Native GPU Video Rendering (`libmpv2` + OpenGL)**: Smooth playback with hardware acceleration (`auto-safe`), exact seeking (`hr-seek`), and a custom test pattern when stopped or paused.
