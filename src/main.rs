@@ -25,6 +25,8 @@ mod preview;
 mod search;
 mod skip;
 mod vu_meter;
+#[cfg(target_os = "linux")]
+mod wayland_dnd;
 
 use config::AppConfig;
 use controls::{ControlAction, ControlsPane};
@@ -249,6 +251,11 @@ pub struct SparkPlayerApp {
     timeline_preview: TimelinePreview,
     cleanup: cleanup::CleanupWindow,
     _ipc_server: Option<instance::IpcServer>,
+    pending_dropped_files: Vec<PathBuf>,
+    last_playlist_rect: Option<egui::Rect>,
+    last_player_rect: Option<egui::Rect>,
+    #[cfg(target_os = "linux")]
+    wayland_dnd: Option<wayland_dnd::WaylandDnd>,
 }
 
 impl SparkPlayerApp {
@@ -257,12 +264,17 @@ impl SparkPlayerApp {
         cli: CliArgs,
         instance_lock: Option<instance::InstanceLock>,
     ) -> Self {
-        Self::new_from_parts(
+        #[cfg(target_os = "linux")]
+        let wdnd = wayland_dnd::WaylandDnd::from_creation_context(cc);
+        let mut app = Self::new_from_parts(
             cc.get_proc_address.clone(),
             cc.egui_ctx.clone(),
             cli,
             instance_lock,
-        )
+        );
+        #[cfg(target_os = "linux")]
+        { app.wayland_dnd = wdnd; }
+        app
     }
 
     pub fn new_from_parts(
@@ -681,6 +693,11 @@ impl SparkPlayerApp {
             timeline_preview: TimelinePreview::new(),
             cleanup: cleanup::CleanupWindow::new(),
             _ipc_server: ipc_server,
+            pending_dropped_files: Vec::new(),
+            last_playlist_rect: None,
+            last_player_rect: None,
+            #[cfg(target_os = "linux")]
+            wayland_dnd: None,
         };
 
         if !cli.files.is_empty() {
@@ -2939,13 +2956,15 @@ impl SparkPlayerApp {
                 let video_rect =
                     egui::Rect::from_min_size(total_rect.min, Vec2::new(video_w, total_rect.height()));
                 self.last_classic_video_rect = Some(video_rect);
+                self.last_player_rect = Some(video_rect);
 
                 ui.scope_builder(egui::UiBuilder::new().max_rect(video_rect), |ui| {
                     ui.set_clip_rect(video_rect);
                     let drop_hover = is_dragging_files
                         && ui.input(|i| {
                             i.pointer
-                                .hover_pos()
+                                .interact_pos()
+                                .or_else(|| i.pointer.hover_pos())
                                 .is_some_and(|pos| video_rect.contains(pos))
                         });
                     if drop_hover && ui.input(|i| i.pointer.primary_released()) {
@@ -3031,6 +3050,7 @@ impl SparkPlayerApp {
                             ui.set_clip_rect(content_rect);
                             match self.classic_side {
                                 ClassicSidePanel::Playlist => {
+                                    self.last_playlist_rect = Some(content_rect);
                                     let (clicked, action, dropped) = self.playlist.ui_with_options(
                                         ui,
                                         self.active_pane == ActivePane::Playlist,
@@ -3098,6 +3118,156 @@ impl Drop for SparkPlayerApp {
     }
 }
 
+impl SparkPlayerApp {
+    fn collect_dropped_path(path: &std::path::Path, out: &mut Vec<PathBuf>) {
+        if path.as_os_str().is_empty() {
+            return;
+        }
+        let real_direct = detect::resolve_real_path(path);
+        if real_direct.is_dir() {
+            collect_media_in_dir(&real_direct, true, out);
+            return;
+        }
+        if real_direct.is_file() {
+            if !out.contains(&real_direct) {
+                out.push(real_direct);
+            }
+            return;
+        }
+        let raw = path.to_string_lossy();
+        let trimmed = raw.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            return;
+        }
+        let decoded = decode_file_uri(trimmed);
+        for candidate in [PathBuf::from(&decoded), PathBuf::from(trimmed)] {
+            let real = detect::resolve_real_path(&candidate);
+            if real.is_dir() {
+                collect_media_in_dir(&real, true, out);
+                return;
+            }
+            if real.is_file() {
+                if !out.contains(&real) {
+                    out.push(real);
+                }
+                return;
+            }
+        }
+    }
+
+    fn capture_dropped_files(&mut self, ctx: &egui::Context, raw_input: &egui::RawInput) {
+        if raw_input.dropped_files.is_empty() {
+            return;
+        }
+        for df in &raw_input.dropped_files {
+            Self::collect_dropped_path(df.path(), &mut self.pending_dropped_files);
+        }
+        ctx.request_repaint();
+    }
+
+    fn handle_external_file_drop(&mut self, ctx: &egui::Context, win_rect: egui::Rect) {
+        let mut files = std::mem::take(&mut self.pending_dropped_files);
+        let (dropped, mut hovered_count, mut drop_pos) = ctx.input(|i| {
+            (
+                i.raw.dropped_files.clone(),
+                i.raw.hovered_files.len(),
+                i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()),
+            )
+        });
+
+        for df in dropped {
+            Self::collect_dropped_path(df.path(), &mut files);
+        }
+
+        #[cfg(target_os = "linux")]
+        if let Some(ref mut wdnd) = self.wayland_dnd {
+            let ev = wdnd.poll();
+            for p in ev.dropped_files {
+                Self::collect_dropped_path(&p, &mut files);
+            }
+            if ev.hovering {
+                hovered_count = hovered_count.max(1);
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            if let Some((x, y)) = ev.drop_pos.or(ev.hover_pos) {
+                drop_pos = Some(egui::pos2(x, y));
+            }
+        }
+
+        let on_playlist = self
+            .last_playlist_rect
+            .is_some_and(|r| drop_pos.is_some_and(|p| r.contains(p)));
+        let on_player = !on_playlist
+            && self
+                .last_player_rect
+                .is_some_and(|r| drop_pos.is_some_and(|p| r.contains(p)));
+
+        if !files.is_empty() {
+            if on_playlist {
+                self.add_files_to_playlist(files);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            } else if on_player {
+                self.play_direct_files(files);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            ctx.request_repaint();
+            return;
+        }
+
+        let draw_rect = if on_playlist {
+            self.last_playlist_rect.unwrap_or(egui::Rect::NOTHING)
+        } else if on_player {
+            self.last_player_rect.unwrap_or(egui::Rect::NOTHING)
+        } else {
+            egui::Rect::NOTHING
+        };
+        if hovered_count > 0 && draw_rect.width() > 20.0 && draw_rect.height() > 20.0 {
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Tooltip,
+                egui::Id::unique("external_file_drop_overlay"),
+            ));
+            painter.rect_filled(
+                draw_rect,
+                egui::CornerRadius::same(8),
+                Color32::from_rgba_unmultiplied(0, 0, 0, 75),
+            );
+            painter.rect_stroke(
+                draw_rect.shrink(2.0),
+                egui::CornerRadius::same(8),
+                egui::Stroke::new(3.0, accent_green()),
+                egui::StrokeKind::Inside,
+            );
+            let label = if hovered_count == 1 {
+                format!("+ 1 {}", self.lang.t("File (f)").replace(" (f)", ""))
+            } else {
+                format!("+ {} {}", hovered_count, self.lang.t("Files"))
+            };
+            let badge_rect = egui::Rect::from_center_size(draw_rect.center(), Vec2::new(200.0, 48.0));
+            painter.rect_filled(
+                badge_rect,
+                egui::CornerRadius::same(10),
+                Color32::from_rgba_unmultiplied(18, 18, 28, 230),
+            );
+            painter.rect_stroke(
+                badge_rect,
+                egui::CornerRadius::same(10),
+                egui::Stroke::new(2.0, accent_green()),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(17.0),
+                accent_green(),
+            );
+            ctx.request_repaint();
+        }
+    }
+}
+
 impl eframe::App for SparkPlayerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if theme::is_noctalia_active() {
@@ -3106,6 +3276,11 @@ impl eframe::App for SparkPlayerApp {
                 .request_repaint_after(std::time::Duration::from_millis(400));
         }
         self.sync_playback_state(ui.ctx());
+        self.handle_external_file_drop(ui.ctx(), ui.max_rect());
+        #[cfg(target_os = "linux")]
+        if self.wayland_dnd.is_some() { ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)); }
+        self.last_playlist_rect = None;
+        self.last_player_rect = None;
         self.handle_mpris_commands(ui);
         self.sync_mpris(ui.ctx());
 
@@ -3172,6 +3347,7 @@ impl eframe::App for SparkPlayerApp {
                 .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(0.0))
                 .show(ui, |ui| {
                     let screen_rect = ui.max_rect();
+                    self.last_player_rect = Some(screen_rect);
                     let video_resp =
                         ui.allocate_rect(screen_rect, egui::Sense::click_and_drag());
                     if is_playing {
@@ -3396,6 +3572,7 @@ impl eframe::App for SparkPlayerApp {
             .frame(egui::Frame::new().fill(central_bg).inner_margin(10.0))
             .show(ui, |ui| {
                 if self.fs_overlay.active {
+                    self.last_player_rect = Some(ui.max_rect());
                     self.fs_overlay.paint_background_video(
                         ui.painter(),
                         ui.ctx(),
@@ -3458,6 +3635,7 @@ impl eframe::App for SparkPlayerApp {
 
                 ui.scope_builder(egui::UiBuilder::new().max_rect(playlist_rect), |ui| {
                     ui.set_clip_rect(playlist_rect);
+                    self.last_playlist_rect = Some(playlist_rect);
                     let (clicked, action, dropped) = self.playlist.ui(
                         ui,
                         self.active_pane == ActivePane::Playlist,
@@ -3499,10 +3677,12 @@ impl eframe::App for SparkPlayerApp {
 
                 ui.scope_builder(egui::UiBuilder::new().max_rect(player_rect), |ui| {
                     ui.set_clip_rect(player_rect);
+                    self.last_player_rect = Some(player_rect);
                     let player_drop_hover = is_dragging_files
                         && ui.input(|i| {
                             i.pointer
-                                .hover_pos()
+                                .interact_pos()
+                                .or_else(|| i.pointer.hover_pos())
                                 .is_some_and(|pos| player_rect.contains(pos))
                         });
                     if player_drop_hover && ui.input(|i| i.pointer.primary_released()) {
@@ -3829,6 +4009,12 @@ enum AppShell {
 }
 
 impl eframe::App for AppShell {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let AppShell::Running(app) = self {
+            app.capture_dropped_files(ctx, raw_input);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let mut launch_now = false;
         match self {
@@ -3914,6 +4100,7 @@ impl eframe::App for AppShell {
 }
 
 fn main() -> eframe::Result {
+
     let cli = parse_cli_args();
     if cli.show_help {
         println!(
@@ -3948,6 +4135,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(init_size)
             .with_min_inner_size(min_size)
+            .with_drag_and_drop(false)
             .with_title("SPARK-MPV"),
         renderer: eframe::Renderer::Glow,
         multisampling: 0,

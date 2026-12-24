@@ -3021,12 +3021,15 @@ dependencies = [
 
 [[package]]
 name = "spark-egui-player"
-version = "0.2.0-alpha"
+version = "0.5.0"
 dependencies = [
+ "cc",
  "eframe",
  "image",
  "libmpv2",
+ "raw-window-handle",
  "rfd",
+ "wayland-client",
  "zbus",
 ]
 
@@ -3109,7 +3112,7 @@ dependencies = [
  "getrandom",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3848,7 +3851,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

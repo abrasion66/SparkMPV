@@ -1,0 +1,237 @@
+# Archivo de idioma español para SparkMPV
+# Formato: Clave original (x) = Texto traducido (y)
+# Si (y) se omite después de '=', se conserva el atajo original (x).
+
+# Menús y encabezado
+File (f) = Archivo (f)
+Quit (q) = Salir (q)
+UI Config (u) = Interfaz (u)
+Language (l) = Idioma (l)
+Theme (t) = Tema (t)
+Layout (y) = Diseño (y)
+Font Size (s) = Tamaño de fuente (s)
+Video (v) = Vídeo (v)
+Audio (a) = Audio (a)
+Help (h) = Ayuda (h)
+About = Acerca de
+Close = Cerrar
+Library = Biblioteca
+
+# Ventana Acerca de
+December 2026 = Diciembre 2026
+Simple media player for Linux = Reproductor multimedia sencillo para Linux
+Inspired by SparkPlayer = Inspirado en SparkPlayer
+Core libraries: = Bibliotecas principales:
+
+# Ventana Biblioteca
+No folders in library = No hay carpetas en la biblioteca
+
+# Barra de búsqueda
+Search = Buscar
+Recursive file search (S) = Búsqueda recursiva de archivos (S)
++expression -expression = +incluir -excluir
+Counting files... = Contando archivos...
+Remaining = Restante
+
+# Paneles y controles del explorador
+Playlist (p) = Lista de reproducción (p)
+Directory (d) = Carpeta (d)
+Video Player (v) = Reproductor de vídeo (v)
+Media & Subtitles (s) = Medios y subtítulos (s)
+Clear (c) = Vaciar (c)
+Add Folder (a) = Añadir carpeta (a)
+Similar = Similares
+Parent Directory = Carpeta superior
+Empty Folder = Carpeta vacía
+Files = Archivos
+Drop here = Soltar aquí
+Exit Fullscreen (f) = Salir de pantalla completa (f)
+Hide/Show video files = Ocultar/Mostrar vídeos
+Hide/Show audio files = Ocultar/Mostrar audio
+Rename = Renombrar
+Delete = Eliminar
+Delete {} item(s)? = ¿Eliminar {} elemento(s)?
+Yes = Sí
+No = No
+
+# Estado de reproducción y metadatos
+No video playing = Sin reproducción
+Playing = Reproduciendo
+Paused = En pausa
+Stopped = Detenido
+Subtitles = Subtítulos
+Video = Vídeo
+Audio = Audio
+Chapters = Capítulos
+Chapter = Capítulo
+Track = Pista
+Disabled = Desactivado
+None = Ninguno
+Unknown = Desconocido
+Format = Formato
+
+# OSD ventana ampliada / pantalla completa
+Forward = Adelantar
+Back = Retroceder
+Speed = Velocidad
+MUTED = SILENCIADO
+MUTE = SILENCIO
+
+# Ventana de ayuda (F1)
+Help (F1) = Ayuda (F1)
+Keyboard Shortcuts & Guide = Atajos de teclado y guía
+Playback & Fullscreen = Reproducción y pantalla completa
+Play / Pause = Reproducir / Pausar
+Expanded Window / Fullscreen = Ventana ampliada / Pantalla completa
+Fullscreen with overlay controls = Pantalla completa con controles superpuestos
+Seek -/+ (5 to 30 s, accelerates) = Avanzar / retroceder (5 a 30 s, acelerado)
+Volume ±5% (TV-style bar) = Volumen ±5% (barra estilo TV)
+Playback speed ±0.1x = Velocidad de reproducción ±0,1x
+Reset speed to 1.0x = Restablecer velocidad a 1,0x
+Mute / Unmute (MUTE badge) = Silenciar / Activar sonido (etiqueta SILENCIO)
+Toggle Fullscreen = Alternar pantalla completa
+Navigation & Files = Navegación y archivos
+Switch active pane = Cambiar panel activo
+Open folder or play file = Abrir carpeta o reproducir archivo
+Add to playlist and play = Añadir a la lista y reproducir
+Parent / Enter folder (Explorer) = Carpeta superior / Entrar (Explorador)
+Recursive search (+inc -exc, *, ?) = Búsqueda recursiva (+inc -exc, *, ?)
+Delete selected item(s) = Eliminar elementos seleccionados
+Undo last playlist removal = Deshacer última eliminación
+Context menu (Rename / Delete) = Menú contextual (Renombrar / Eliminar)
+Open / close this help window = Abrir / cerrar esta ventana de ayuda
+Quit application = Salir de la aplicación
+Key Features = Funciones principales
+Virtual Library with Audio/Video filters = Biblioteca virtual con filtros Audio/Vídeo
+MOD/XM/S3M/IT visualizer & spinning CD = Visualizador MOD/XM/S3M/IT y CD giratorio
+MPRIS2 integration for Noctalia & playerctl = Integración MPRIS2 para Noctalia y playerctl
+Real-time Spectrum, Waveform & Tuner = Espectro, forma de onda y afinador en tiempo real
+
+# Diseños
+Layout = Diseño
+Spark (2×2 Grid) = Spark (cuadrícula 2×2)
+Media Player Classic = Media Player Classic
+Playlist = Lista
+Explorer = Explorador
+Shuffle = Aleatorio
+Sequential = Secuencial
+2×2 = 2×2
+Windowed = Ventana
+Overlay = Superposición
+Fullscreen = Pantalla completa
+
+# Rangos Skip
+Skip = Skip
+Skip ON = Skip ON
+Skip OFF = Skip OFF
+Active = Activo
+Inactive = Inactivo
+Enable or disable auto-skip = Activar o desactivar el salto automático (global)
+Configure skip ranges = Configurar rangos a omitir
+In = Inicio
+Out = Fin
+Add range = Añadir rango
+Clear = Vaciar
+Click + Add range, then use In / Out on each entry = Haz clic en + Añadir rango y luego usa In / Out en cada entrada
+Return to playback position = Volver a la posición de reproducción
+Set start (defaults end to video end) = Fijar inicio (fin = final del vídeo por defecto)
+Set end (defaults start to video start) = Fijar fin (inicio = 00:00 por defecto)
+Add a new range starting at the current frame = Añadir un nuevo rango desde el fotograma actual
+Jump to start = Ir al inicio
+Audio/video signature ready = Firma de audio/vídeo lista
+Analyzing audio & image every 5s = Analizando audio e imagen cada 5 s
+Set start to current frame = Fijar inicio en el fotograma actual
+Set end to current frame = Fijar fin en el fotograma actual
+
+# Pestañas de ayuda y documentación
+Shortcuts = Atajos
+Guide = Guía
+Close Skip editor / dialog / Exit Fullscreen = Cerrar editor Skip / diálogo / Salir de pantalla completa
+Drag files onto Playlist tab or button = Arrastrar archivos a la pestaña o botón Lista
+Layouts & Fullscreen = Diseños y pantalla completa
+Four layouts are available in Options → Layout: 2×2, Windowed, Overlay, and Fullscreen. = Hay cuatro diseños disponibles en Opciones → Diseño: 2×2, Ventana, Superposición y Pantalla completa.
+Cycle 2×2 → Windowed → Fullscreen = Alternar 2×2 → Ventana → Pantalla completa
+Double-click toggles Fullscreen and returns to your starting view (2×2 or Windowed). Only F cycles 2×2 → Windowed → Fullscreen → 2×2. = Doble clic alterna Pantalla completa y vuelve a tu vista inicial (2×2 o Ventana). Solo F recorre 2×2 → Ventana → Pantalla completa → 2×2.
+In Fullscreen, move the mouse to the top edge to reveal the menu bar and to the bottom edge for playback controls. = En pantalla completa, mueve el ratón al borde superior para mostrar el menú y al borde inferior para los controles.
+Playlist, Explorer & Drag-and-Drop = Lista, Explorador y arrastrar y soltar
+Clicking Playlist opens a side drawer (opaque in Windowed mode, semi-transparent in Fullscreen) with two split tabs: Playlist and Explorer. = Pulsar Lista abre un panel lateral (opaco en Ventana, semitransparente en Pantalla completa) con dos pestañas: Lista y Explorador.
+Drag files from Explorer or Library and drop them onto the Playlist tab or the Playlist button in the control bar to enqueue them. = Arrastra archivos desde el Explorador o la Biblioteca sobre la pestaña o botón Lista para añadirlos.
+The drawer open/closed state and the focus on the last played file are saved automatically between sessions. = El estado abierto/cerrado del panel y el foco en el último archivo reproducido se guardan automáticamente.
+Shuffle Mode = Modo aleatorio
+Toggle the Shuffle / Sequential radio button next to Similar in the playlist header. = Usa el botón de radio Aleatorio / Secuencial junto a Similares en el encabezado de la lista.
+When Shuffle is active, the next randomly chosen track blinks its number in orange so you know what plays next. = Cuando Aleatorio está activo, el número de la siguiente pista elegida parpadea en naranja.
+Skip Ranges (Intros & Outros) = Rangos Skip (intros y finales)
+Click Skip left of Chapters to pause playback and open the bottom-docked editor directly over the video. = Pulsa Skip a la izquierda de Capítulos para pausar y abrir el editor en la parte inferior del vídeo.
+Use the timeline bar to scrub, [ In / Out ] on each entry to capture the current frame, and ← / → to step frame by frame. = Usa la barra para moverte, [ In / Out ] en cada entrada para capturar el fotograma actual y ← / → para avanzar fotograma a fotograma.
+Skip ranges are shared automatically across similar episodes of the same series. = Los rangos Skip se comparten automáticamente entre los episodios similares de la misma serie.
+
+# Menú OSD
+OSD = OSD
+Show clock = Mostrar la hora
+Show remaining time = Mostrar el tiempo restante
+Clock style = Estilo de reloj
+Digital = Digital
+Analog = Analógico
+
+# Opciones y cierre automático
+Options = Opciones
+Auto-quit = Cierre automático
+End of file = Final del archivo
+End of playlist = Final de la lista
+Specific time = Hora concreta
+Quit time = Hora de cierre
+
+# Instancia única y diálogo de hora
+Instance already running = SparkMPV ya está en ejecución
+Another instance warning = Ya hay otra instancia de SparkMPV abierta. ¿Deseas abrir una nueva de todos modos?
+Open anyway = Abrir de todos modos
+Cancel = Cancelar
+OK = OK
+Set quit time = Definir hora de cierre
+
+# Ayuda y guía ampliadas
+Step frame by frame (Skip editor) = Fotograma a fotograma (editor Skip)
+Select all items (Explorer) = Seleccionar todo (Explorador)
+Confirm / Cancel (Quit time dialog) = Confirmar / Cancelar (diálogo de hora)
+Drop files onto Playlist tab or button = Soltar archivos en la pestaña o botón Lista
+Options, OSD & Auto-quit = Opciones, OSD y Cierre automático
+The Options menu groups Layout, Language, Theme, OSD, and Auto-quit into a single dropdown. = El menú Opciones agrupa Diseño, Idioma, Tema, OSD y Cierre automático en un solo desplegable.
+OSD displays a TV-style floating clock at top-right (Digital HH:MM or minimalist Analog) and remaining time at top-left, shifted clear of the Playlist drawer in Fullscreen. = El OSD muestra un reloj estilo TV arriba a la derecha (Digital HH:MM o Analógico minimalista) y el tiempo restante arriba a la izquierda, desplazado de la lista en pantalla completa.
+Auto-quit offers three mutually exclusive modes (End of file, End of playlist, Specific time) that reset on restart. The time picker starts at now + 2 min with press-and-hold ▲ / ▼ arrows. = El cierre automático ofrece tres modos exclusivos (Final del archivo, Final de la lista, Hora concreta) que se reinician al cerrar. El selector empieza en hora + 2 min con flechas ▲ / ▼ continuas.
+Within 5 minutes of quitting, the analog clock turns red and the digital clock switches to a red MM:SS countdown across all three modes. = A menos de 5 minutos del cierre, el reloj analógico se pone en rojo y el digital cambia a una cuenta atrás roja MM:SS en los tres modos.
+Automatic sleep/screensaver inhibitor during playback = Inhibidor automático de suspensión/salvapantallas durante la reproducción
+Single-instance warning (Open anyway / Cancel) = Aviso de instancia única (Abrir de todos modos / Cancelar)
+Background playlist advance, Skip jumps, and Auto-quit = Avance de lista, saltos Skip y cierre automático en segundo plano
+
+# Mensajes OSD Skip
+Credits skipped = Salto de créditos
+Opening skipped = Salto del opening
+Ending skipped = Salto del ending
+Interlude skipped = Salto de interludio
+Credits = Créditos
+Opening = Opening
+Ending = Ending
+Interlude = Interludio
+Pre-credits = Pre-créditos
+Post-credits = Post-créditos
+Episode = Episodio
+Episode part {} = Episodio parte {}
+Cleanup = Limpieza
+Timestamps = Marcas de tiempo
+Auto-chapters = Capítulos auto
+Skip zones = Zonas Skip
+No saved entries = No hay entradas guardadas
+Series pattern = Patrón de serie
+Signature = Firma
+{} zones = {} zonas
+Missing = Faltante
+Click / Ctrl+Click / Shift+Click / Ctrl+A = Clic / Ctrl+Clic / Mayús+Clic / Ctrl+A
+{} selected = {} seleccionado(s)
+Delete selected = Borrar selección
+Delete similar = Borrar similares
+Delete missing = Borrar faltantes
+Clear all = Borrar todo
+Confirm clear? = ¿Confirmar borrado?
+No next chapter = No hay capítulo siguiente
+No previous chapter = No hay capítulo anterior
+No chapters = No hay capítulos
