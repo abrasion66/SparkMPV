@@ -1,7 +1,7 @@
 # Maintainer: abrasion66
 _variant=${SPARK_V3:+-v3}
 pkgname=sparkmpv${_variant}
-pkgver=0.8.0
+pkgver=1.0.0
 pkgrel=1
 pkgdesc="Fast, lightweight, keyboard-driven media player for Linux built with Rust, egui, and libmpv"
 arch=('x86_64')
@@ -21,7 +21,7 @@ fi
 
 prepare() {
     mkdir -p "$srcdir/app"
-    cp -r "$startdir/../Cargo.toml" "$startdir/../Cargo.lock" "$startdir/../src" "$startdir/../assets" "$srcdir/app/"
+    cp -r "$startdir/../Cargo.toml" "$startdir/../Cargo.lock" "$startdir/../build.rs" "$startdir/../src" "$startdir/../assets" "$srcdir/app/"
     [ -d "$startdir/../language" ] && cp -r "$startdir/../language" "$srcdir/app/" || true
 }
 

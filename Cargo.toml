@@ -1,6 +1,6 @@
 [package]
 name = "spark-egui-player"
-version = "0.5.0"
+version = "1.0.0"
 edition = "2024"
 authors = ["abrasion66"]
 description = "Fast, lightweight, keyboard-driven media player for Linux built with Rust, egui, and libmpv, with audio and tracker visualizers"
