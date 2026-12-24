@@ -4,7 +4,7 @@
 
 # ⚡ SparkMPV
 
-**v0.5.0** — A fast, lightweight, and modern media player for Linux built in **Rust** with **egui / eframe** and **libmpv2** (GPU hardware acceleration).
+**v1.0.0** — A fast, lightweight, and modern media player for Linux built in **Rust** with **egui / eframe** and **libmpv2** (GPU hardware acceleration).
 
 💡 **SparkMPV** is inspired by **SparkPlayer**, embracing its fast, modular, and keyboard-driven workflow.
 
@@ -69,7 +69,7 @@
 | **Ctrl + Z** | Undo last playlist removal (session-wide) |
 | **Double Click (Player)** | Toggle Fullscreen (returns to starting view: `2×2` or `Windowed`) |
 | **Double Click (Explorer)** | Add to playlist and play |
-| **Drag & Drop** | Drop files onto Playlist tab or button to enqueue |
+| **Drag & Drop** | Drop files/folders onto **Video** to play immediately or onto **Playlist** to append (native Wayland & X11) |
 | **Right Click** | Context menu (Rename / Delete) |
 | **F1** | Open / close Help window (Shortcuts & Guide) |
 | **Q** | Quit application |
@@ -105,6 +105,8 @@ makepkg -si
 # Optimized x86-64-v3 package (AVX2 / modern Intel & AMD CPUs)
 SPARK_V3=1 makepkg -si
 ```
+
+Pre-built release binaries and Arch Linux packages use a unified `-v3` suffix (`sparkmpv-1.0.0-linux-x86_64-v3` and `sparkmpv-1.0.0-1-x86_64-v3.pkg.tar.zst`).
 
 > **Note:** `PKGBUILD` builds with `cargo build --release --locked`. If you bump `version` in `Cargo.toml`, run `cargo check` or `cargo build --release` once first to refresh `Cargo.lock`.
 
