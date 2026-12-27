@@ -27,6 +27,7 @@ const SIG_AUD_MAX_SECS: f64 = 6.0;
 const SCAN_STEP_SECS: f64 = 5.0;
 const BLACK_SEARCH_SECS: f64 = 5.0;
 const BLACK_SEARCH_STEP_SECS: f64 = 0.25;
+const SAME_FRAME_SIM_THRESHOLD: f32 = 0.90;
 const AUD_BAND_FREQS: [[f32; 2]; SIG_AUD_BANDS] = [
     [90.0, 140.0],
     [230.0, 320.0],
@@ -623,25 +624,41 @@ fn is_black_frame(frame: &[u8]) -> bool {
 }
 
 /// Searches backwards up to 5 seconds before `anchor_t` for a black frame.
-/// Returns the black frame timestamp if found, otherwise keeps `anchor_t`.
+/// If no black frame is found, falls back to the earliest frame matching `anchor_t`
+/// within the same window; otherwise keeps `anchor_t`.
 fn snap_to_preceding_black_frame(path: &Path, anchor_t: f64) -> f64 {
     if anchor_t <= 0.05 {
         return anchor_t.max(0.0);
     }
     let min_t = (anchor_t - BLACK_SEARCH_SECS).max(0.0);
-    let mut t = anchor_t;
-    while t >= min_t {
-        if let Some(frame) = extract_image_frame(path, t)
-            && is_black_frame(&frame)
-        {
-            return t;
+    let anchor_frame = extract_image_frame(path, anchor_t);
+    if anchor_frame.as_deref().is_some_and(is_black_frame) {
+        return anchor_t;
+    }
+    let anchor_usable = anchor_frame
+        .as_deref()
+        .is_some_and(|f| frame_stats_u8(f).1 >= 6.0);
+    let mut same_frame_t: Option<f64> = None;
+
+    let mut t = (anchor_t - BLACK_SEARCH_STEP_SECS).max(min_t);
+    while t < anchor_t && t >= min_t {
+        if let Some(frame) = extract_image_frame(path, t) {
+            if is_black_frame(&frame) {
+                return t;
+            }
+            if anchor_usable
+                && let Some(ref af) = anchor_frame
+                && image_similarity(af, &frame) >= SAME_FRAME_SIM_THRESHOLD
+            {
+                same_frame_t = Some(t);
+            }
         }
         if t <= min_t {
             break;
         }
         t = (t - BLACK_SEARCH_STEP_SECS).max(min_t);
     }
-    anchor_t
+    same_frame_t.unwrap_or(anchor_t)
 }
 
 fn capture_signature(
