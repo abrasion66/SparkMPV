@@ -1005,6 +1005,11 @@ impl MenuBar {
                             help_row(ui, "M", lang.entry("Mute / Unmute (MUTE badge)").label);
                             help_row(
                                 ui,
+                                &lang.entry("Media keys").label,
+                                lang.entry("Play/Pause, Stop, Prev/Next, Volume ±5%, Mute").label,
+                            );
+                            help_row(
+                                ui,
                                 "Double-click",
                                 lang.entry("Toggle Fullscreen").label,
                             );
@@ -1189,6 +1194,7 @@ impl MenuBar {
                                 "Virtual Library with Audio/Video filters",
                                 "MOD/XM/S3M/IT visualizer & spinning CD",
                                 "MPRIS2 integration for Noctalia & playerctl",
+                                "Multimedia keys support (window, fullscreen, PiP)",
                                 "Real-time Spectrum, Waveform & Tuner",
                                 "Automatic sleep/screensaver inhibitor during playback",
                                 "Single-instance warning (Open anyway / Cancel)",

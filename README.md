@@ -71,6 +71,7 @@
 | **+ / -** *(main, AZERTY & numpad)* | Adjust playback speed ±0.1x (expanded/fullscreen) |
 | **0 / Backspace** *(main & numpad)* | Reset playback speed to 1.0x (expanded/fullscreen / Player pane) |
 | **M** | Toggle mute with persistent TV-style `MUTE` badge (expanded/fullscreen) |
+| **Media keys** | Play/Pause, Stop, Prev/Next track, Volume ±5%, Mute (works in main window, fullscreen, 2×2, and native Wayland PiP; also Rewind/Fast-Forward ±10 s in PiP) |
 | **Enter** | Open folder or start playback / Confirm quit-time dialog |
 | **Tab / Shift + Tab** | Switch active pane |
 | **S** | Open recursive search in Explorer (`+include -exclude`, `*`, `?`) |

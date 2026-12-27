@@ -77,6 +77,8 @@ Volume ±5% (TV-style bar) = Volume ±5% (TV-style bar)
 Playback speed ±0.1x = Playback speed ±0.1x
 Reset speed to 1.0x = Reset speed to 1.0x
 Mute / Unmute (MUTE badge) = Mute / Unmute (MUTE badge)
+Media keys = Media keys
+Play/Pause, Stop, Prev/Next, Volume ±5%, Mute = Play/Pause, Stop, Prev/Next, Volume ±5%, Mute
 Toggle Fullscreen = Toggle Fullscreen
 Navigation & Files = Navigation & Files
 Switch active pane = Switch active pane
@@ -93,6 +95,7 @@ Key Features = Key Features
 Virtual Library with Audio/Video filters = Virtual Library with Audio/Video filters
 MOD/XM/S3M/IT visualizer & spinning CD = MOD/XM/S3M/IT visualizer & spinning CD
 MPRIS2 integration for Noctalia & playerctl = MPRIS2 integration for Noctalia & playerctl
+Multimedia keys support (window, fullscreen, PiP) = Multimedia keys support (window, fullscreen, PiP)
 Real-time Spectrum, Waveform & Tuner = Real-time Spectrum, Waveform & Tuner
 
 # Layouts

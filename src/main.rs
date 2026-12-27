@@ -2460,7 +2460,137 @@ impl SparkPlayerApp {
         }
     }
 
+    fn adjust_volume_step(&mut self, delta: f64) {
+        let base_vol = if self.is_pip_any() {
+            self.mpv
+                .get_property::<f64>("volume")
+                .unwrap_or(self.controls.volume)
+        } else {
+            self.controls.volume
+        };
+        let new_vol = (base_vol + delta).clamp(0.0, 100.0).round();
+        self.controls.volume = new_vol;
+        if new_vol > 0.0 {
+            self.controls.prev_volume = new_vol;
+            let _ = self.mpv.set_property("mute", false);
+        } else {
+            let _ = self.mpv.set_property("mute", true);
+        }
+        let _ = self.mpv.set_property("volume", new_vol);
+        let accent = if new_vol <= 0.01 {
+            accent_red()
+        } else {
+            Color32::from_rgb(64, 224, 96)
+        };
+        self.show_osd(
+            format!("{}%", new_vol as i32),
+            Some((new_vol / 100.0).clamp(0.0, 1.0) as f32),
+            accent,
+        );
+    }
+
+    fn toggle_mute_with_osd(&mut self) {
+        let mpv_muted = self.mpv.get_property::<bool>("mute").unwrap_or(false);
+        let is_muted = mpv_muted || self.controls.volume <= 0.01;
+        if is_muted {
+            self.controls.volume = if self.controls.prev_volume > 1.0 {
+                self.controls.prev_volume
+            } else {
+                80.0
+            };
+            let _ = self.mpv.set_property("mute", false);
+            self.show_osd(
+                format!("{}%", self.controls.volume as i32),
+                Some((self.controls.volume / 100.0).clamp(0.0, 1.0) as f32),
+                Color32::from_rgb(64, 224, 96),
+            );
+        } else {
+            self.controls.prev_volume = self.controls.volume;
+            self.controls.volume = 0.0;
+            let _ = self.mpv.set_property("mute", true);
+            let muted_label = self.lang.t("MUTED");
+            self.show_osd(muted_label, Some(0.0), accent_red());
+        }
+        let _ = self.mpv.set_property("volume", self.controls.volume);
+    }
+
+    fn handle_media_keys(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut play_pause = false;
+        let mut stop = false;
+        let mut next = false;
+        let mut prev = false;
+        let mut toggle_mute = false;
+        let mut vol_delta = 0.0_f64;
+
+        ui.input(|i| {
+            for ev in &i.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    ..
+                } = ev
+                {
+                    match key {
+                        Key::MediaPlayPause if !repeat => play_pause = true,
+                        Key::MediaStop if !repeat => stop = true,
+                        Key::MediaTrackNext if !repeat => next = true,
+                        Key::MediaTrackPrevious if !repeat => prev = true,
+                        Key::AudioVolumeMute if !repeat => toggle_mute = true,
+                        Key::AudioVolumeUp => vol_delta += 5.0,
+                        Key::AudioVolumeDown => vol_delta -= 5.0,
+                        _ => {}
+                    }
+                }
+            }
+        });
+
+        let mut handled = false;
+        if play_pause {
+            self.handle_control_action(ControlAction::TogglePause);
+            let has_media = !self
+                .mpv
+                .get_property::<String>("path")
+                .unwrap_or_default()
+                .is_empty();
+            if has_media {
+                let label = if self.player.is_paused {
+                    self.lang.t("Paused")
+                } else {
+                    self.lang.t("Playing")
+                };
+                self.show_osd(label, None, accent_cyan());
+            }
+            handled = true;
+        }
+        if stop {
+            self.handle_control_action(ControlAction::Stop);
+            handled = true;
+        }
+        if next {
+            self.handle_control_action(ControlAction::Next);
+            handled = true;
+        }
+        if prev {
+            self.handle_control_action(ControlAction::Prev);
+            handled = true;
+        }
+        if toggle_mute {
+            self.toggle_mute_with_osd();
+            handled = true;
+        }
+        if vol_delta != 0.0 {
+            self.adjust_volume_step(vol_delta);
+            handled = true;
+        }
+        handled
+    }
+
     fn handle_global_keyboard(&mut self, ui: &mut egui::Ui) {
+        if self.handle_media_keys(ui) {
+            ui.ctx().request_repaint();
+            return;
+        }
         let toggle_help = ui.input(|i| {
             i.key_pressed(Key::F1) && !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.command
         });
@@ -2710,55 +2840,12 @@ impl SparkPlayerApp {
                 }
 
                 if vol_delta != 0.0 {
-                    let base_vol = if pip_active_any {
-                        self.mpv.get_property::<f64>("volume").unwrap_or(self.controls.volume)
-                    } else {
-                        self.controls.volume
-                    };
-                    let new_vol = (base_vol + vol_delta).clamp(0.0, 100.0).round();
-                    self.controls.volume = new_vol;
-                    if new_vol > 0.0 {
-                        self.controls.prev_volume = new_vol;
-                        let _ = self.mpv.set_property("mute", false);
-                    } else {
-                        let _ = self.mpv.set_property("mute", true);
-                    }
-                    let _ = self.mpv.set_property("volume", new_vol);
-                    let accent = if new_vol <= 0.01 {
-                        accent_red()
-                    } else {
-                        Color32::from_rgb(64, 224, 96)
-                    };
-                    self.show_osd(
-                        format!("{}%", new_vol as i32),
-                        Some((new_vol / 100.0).clamp(0.0, 1.0) as f32),
-                        accent,
-                    );
+                    self.adjust_volume_step(vol_delta);
                     changed = true;
                 }
 
                 if toggle_mute {
-                    let is_muted = self.controls.volume <= 0.01;
-                    if is_muted {
-                        self.controls.volume = if self.controls.prev_volume > 1.0 {
-                            self.controls.prev_volume
-                        } else {
-                            80.0
-                        };
-                        let _ = self.mpv.set_property("mute", false);
-                        self.show_osd(
-                            format!("{}%", self.controls.volume as i32),
-                            Some((self.controls.volume / 100.0).clamp(0.0, 1.0) as f32),
-                            Color32::from_rgb(64, 224, 96),
-                        );
-                    } else {
-                        self.controls.prev_volume = self.controls.volume;
-                        self.controls.volume = 0.0;
-                        let _ = self.mpv.set_property("mute", true);
-                        let muted_label = self.lang.t("MUTED");
-                        self.show_osd(muted_label, Some(0.0), accent_red());
-                    }
-                    let _ = self.mpv.set_property("volume", self.controls.volume);
+                    self.toggle_mute_with_osd();
                     changed = true;
                 }
 
@@ -3674,6 +3761,31 @@ impl eframe::App for SparkPlayerApp {
         }
         #[cfg(target_os = "linux")]
         if self.wayland_pip.is_some() {
+            let media_actions = self
+                .wayland_pip
+                .as_ref()
+                .map(|s| s.take_media_actions())
+                .unwrap_or_default();
+            for act in media_actions {
+                match act {
+                    wayland_pip::PipMediaAction::Next => {
+                        self.handle_control_action(ControlAction::Next);
+                    }
+                    wayland_pip::PipMediaAction::Prev => {
+                        self.handle_control_action(ControlAction::Prev);
+                    }
+                    wayland_pip::PipMediaAction::Stop => {
+                        self.handle_control_action(ControlAction::Stop);
+                    }
+                }
+            }
+            if let Ok(v) = self.mpv.get_property::<f64>("volume") {
+                let muted = self.mpv.get_property::<bool>("mute").unwrap_or(false);
+                self.controls.volume = if muted { 0.0 } else { v.clamp(0.0, 100.0) };
+                if v > 0.0 {
+                    self.controls.prev_volume = v.clamp(0.0, 100.0);
+                }
+            }
             if self.wayland_pip.as_ref().is_some_and(|s| s.is_closed()) {
                 let to_fs = self
                     .wayland_pip

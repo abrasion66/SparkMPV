@@ -54,6 +54,21 @@ const KEY_UP: u32 = 103;
 const KEY_LEFT: u32 = 105;
 const KEY_RIGHT: u32 = 106;
 const KEY_DOWN: u32 = 108;
+// Linux evdev codes from <linux/input-event-codes.h>
+const KEY_MUTE: u32 = 113;
+const KEY_VOLUMEDOWN: u32 = 114;
+const KEY_VOLUMEUP: u32 = 115;
+const KEY_PAUSE: u32 = 119;
+const KEY_STOP: u32 = 128;
+const KEY_NEXTSONG: u32 = 163;
+const KEY_PLAYPAUSE: u32 = 164;
+const KEY_PREVIOUSSONG: u32 = 165;
+const KEY_STOPCD: u32 = 166;
+const KEY_REWIND: u32 = 168;
+const KEY_PLAYCD: u32 = 200;
+const KEY_PAUSECD: u32 = 201;
+const KEY_PLAY: u32 = 207;
+const KEY_FASTFORWARD: u32 = 208;
 const CLOSE_SIZE: i32 = 22;
 const CLOSE_PAD: i32 = 20;
 const VOL_SLIDER_W: i32 = 52;
@@ -167,9 +182,18 @@ struct PipState {
     press_y: f64,
     last_click_at: Option<Instant>,
     mpv: Arc<Mpv>,
+    media_actions: Arc<Mutex<Vec<PipMediaAction>>>,
+    egui_ctx: egui::Context,
     dirty_size: bool,
     dirty_margin: bool,
     dirty_overlay: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PipMediaAction {
+    Next,
+    Prev,
+    Stop,
 }
 
 /// Subtract the expected surface-local coordinate jump caused by our own prior
@@ -354,24 +378,37 @@ impl PipState {
         self.dirty_overlay = true;
     }
 
-    fn handle_arrow_key(&mut self, key: u32) -> bool {
+    fn push_media_action(&self, action: PipMediaAction) {
+        if let Ok(mut queue) = self.media_actions.lock() {
+            queue.push(action);
+        }
+        self.egui_ctx.request_repaint();
+    }
+
+    fn handle_repeatable_key(&mut self, key: u32) -> bool {
         let now = Instant::now();
         match key {
-            KEY_LEFT => {
-                let _ = self.mpv.command("seek", &["-5", "relative"]);
+            KEY_LEFT | KEY_REWIND => {
+                let arg = if key == KEY_REWIND { "-10" } else { "-5" };
+                let _ = self.mpv.command("seek", &[arg, "relative"]);
                 self.seek_hud_until = Some(now + Duration::from_millis(900));
                 self.dirty_overlay = true;
                 true
             }
-            KEY_RIGHT => {
-                let _ = self.mpv.command("seek", &["5", "relative"]);
+            KEY_RIGHT | KEY_FASTFORWARD => {
+                let arg = if key == KEY_FASTFORWARD { "10" } else { "5" };
+                let _ = self.mpv.command("seek", &[arg, "relative"]);
                 self.seek_hud_until = Some(now + Duration::from_millis(900));
                 self.dirty_overlay = true;
                 true
             }
-            KEY_UP | KEY_DOWN => {
+            KEY_UP | KEY_DOWN | KEY_VOLUMEUP | KEY_VOLUMEDOWN => {
                 let cur = self.mpv.get_property::<f64>("volume").unwrap_or(100.0);
-                let delta = if key == KEY_UP { 5.0 } else { -5.0 };
+                let delta = if key == KEY_UP || key == KEY_VOLUMEUP {
+                    5.0
+                } else {
+                    -5.0
+                };
                 let next = (cur + delta).clamp(0.0, 100.0).round();
                 let _ = self.mpv.set_property("volume", next);
                 if next > 0.0 {
@@ -742,16 +779,45 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for PipState {
             }
             wl_keyboard::Event::Key { key, state: WEnum::Value(state), .. } => match state {
                 wl_keyboard::KeyState::Pressed => {
-                    if key == KEY_SPACE {
-                        let _ = s.mpv.command("cycle", &["pause"]);
-                        s.dirty_overlay = true;
-                    } else if s.handle_arrow_key(key) {
-                        if s.repeat_rate_ms > 0 {
-                            s.held_key = Some((
-                                key,
-                                Instant::now() + Duration::from_millis(s.repeat_delay_ms),
-                            ));
+                    match key {
+                        KEY_SPACE | KEY_PLAYPAUSE => {
+                            let _ = s.mpv.command("cycle", &["pause"]);
+                            s.dirty_overlay = true;
                         }
+                        KEY_PLAY | KEY_PLAYCD => {
+                            let _ = s.mpv.set_property("pause", false);
+                            s.dirty_overlay = true;
+                        }
+                        KEY_PAUSE | KEY_PAUSECD => {
+                            let _ = s.mpv.set_property("pause", true);
+                            s.dirty_overlay = true;
+                        }
+                        KEY_MUTE => {
+                            let muted = s.mpv.get_property::<bool>("mute").unwrap_or(false);
+                            if muted {
+                                let vol = s.mpv.get_property::<f64>("volume").unwrap_or(80.0);
+                                if vol <= 0.01 {
+                                    let _ = s.mpv.set_property("volume", 80.0_f64);
+                                }
+                                let _ = s.mpv.set_property("mute", false);
+                            } else {
+                                let _ = s.mpv.set_property("mute", true);
+                            }
+                            s.vol_hud_until = Some(Instant::now() + Duration::from_millis(900));
+                            s.dirty_overlay = true;
+                        }
+                        KEY_NEXTSONG => s.push_media_action(PipMediaAction::Next),
+                        KEY_PREVIOUSSONG => s.push_media_action(PipMediaAction::Prev),
+                        KEY_STOP | KEY_STOPCD => s.push_media_action(PipMediaAction::Stop),
+                        _ if s.handle_repeatable_key(key) => {
+                            if s.repeat_rate_ms > 0 {
+                                s.held_key = Some((
+                                    key,
+                                    Instant::now() + Duration::from_millis(s.repeat_delay_ms),
+                                ));
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 wl_keyboard::KeyState::Released => {
@@ -992,6 +1058,7 @@ pub struct WaylandPipSession {
     stop_flag: Arc<AtomicBool>,
     closed_flag: Arc<AtomicBool>,
     fullscreen_flag: Arc<AtomicBool>,
+    media_actions: Arc<Mutex<Vec<PipMediaAction>>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -1006,11 +1073,13 @@ impl WaylandPipSession {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let closed_flag = Arc::new(AtomicBool::new(false));
         let fullscreen_flag = Arc::new(AtomicBool::new(false));
+        let media_actions = Arc::new(Mutex::new(Vec::new()));
         let (tx_ok, rx_ok) = std::sync::mpsc::channel::<bool>();
 
         let stop_t = Arc::clone(&stop_flag);
         let closed_t = Arc::clone(&closed_flag);
         let fs_t = Arc::clone(&fullscreen_flag);
+        let ma_t = Arc::clone(&media_actions);
 
         let handle = thread::Builder::new()
             .name("sparkmpv-wl-pip".to_string())
@@ -1023,6 +1092,7 @@ impl WaylandPipSession {
                     saved_vid,
                     stop_t,
                     fs_t,
+                    ma_t,
                     tx_ok,
                 );
                 closed_t.store(true, Ordering::Release);
@@ -1035,6 +1105,7 @@ impl WaylandPipSession {
                 stop_flag,
                 closed_flag,
                 fullscreen_flag,
+                media_actions,
                 thread: Some(handle),
             }),
             _ => {
@@ -1051,6 +1122,13 @@ impl WaylandPipSession {
 
     pub fn wants_fullscreen(&self) -> bool {
         self.fullscreen_flag.load(Ordering::Acquire)
+    }
+
+    pub fn take_media_actions(&self) -> Vec<PipMediaAction> {
+        self.media_actions
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     pub fn stop_and_join(mut self) {
@@ -1869,6 +1947,7 @@ fn run_pip_loop(
     saved_vid: String,
     stop_flag: Arc<AtomicBool>,
     fullscreen_flag: Arc<AtomicBool>,
+    media_actions: Arc<Mutex<Vec<PipMediaAction>>>,
     tx_ok: std::sync::mpsc::Sender<bool>,
 ) -> Result<(), ()> {
     let conn = Connection::connect_to_env().map_err(|_| {
@@ -1932,6 +2011,8 @@ fn run_pip_loop(
         press_y: 0.0,
         last_click_at: None,
         mpv: Arc::clone(&mpv),
+        media_actions,
+        egui_ctx: egui_ctx.clone(),
         dirty_size: false,
         dirty_margin: false,
         dirty_overlay: true,
@@ -2109,7 +2190,7 @@ fn run_pip_loop(
         if let Some((key, next_at)) = state.held_key
             && now >= next_at
         {
-            state.handle_arrow_key(key);
+            state.handle_repeatable_key(key);
             if state.repeat_rate_ms > 0 {
                 state.held_key = Some((key, now + Duration::from_millis(state.repeat_rate_ms)));
             } else {
