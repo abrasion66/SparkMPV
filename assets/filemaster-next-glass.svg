@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141829" />
+      <stop offset="50%" stop-color="#0B0E18" />
+      <stop offset="100%" stop-color="#121629" />
+    </linearGradient>
+    <linearGradient id="bgBorderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.8" />
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.7" />
+    </linearGradient>
+    <linearGradient id="backGlassGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4F46E5" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#1E1B4B" stop-opacity="0.25" />
+    </linearGradient>
+    <linearGradient id="frontGlassGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.35" />
+      <stop offset="50%" stop-color="#0284C7" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#312E81" stop-opacity="0.35" />
+    </linearGradient>
+    <linearGradient id="glassEdgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.9" />
+      <stop offset="40%" stop-color="#38BDF8" stop-opacity="0.5" />
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.7" />
+    </linearGradient>
+    <linearGradient id="docGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.6" />
+      <stop offset="100%" stop-color="#7DD3FC" stop-opacity="0.15" />
+    </linearGradient>
+    <linearGradient id="chevronFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#BAE6FD" />
+      <stop offset="50%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#1E3A8A" />
+    </linearGradient>
+    <linearGradient id="chevronStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="50%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#7DD3FC" />
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="50" fill="url(#bgGrad)" stroke="url(#bgBorderGrad)" stroke-width="2" />
+  <circle cx="128" cy="128" r="75" fill="#0EA5E9" opacity="0.12" />
+  <path d="M 52 72 C 52 63 59 56 68 56 H 106 L 120 70 H 184 C 193 70 200 77 200 86 V 174 C 200 183 193 190 184 190 H 68 C 59 190 52 183 52 174 Z" fill="url(#backGlassGrad)" stroke="#818CF8" stroke-width="1.5" stroke-opacity="0.7" />
+  <rect x="64" y="78" width="124" height="90" rx="8" fill="#0F172A" fill-opacity="0.5" stroke="#38BDF8" stroke-width="1" stroke-opacity="0.5" />
+  <g>
+    <path d="M 74 86 H 106 L 116 96 V 162 H 74 Z" fill="url(#docGrad)" stroke="#BAE6FD" stroke-width="1" stroke-opacity="0.8" />
+    <path d="M 106 86 V 96 H 116" fill="none" stroke="#BAE6FD" stroke-width="1" />
+    <line x1="80" y1="106" x2="96" y2="106" stroke="#E0F2FE" stroke-width="2.5" stroke-linecap="round" />
+    <line x1="80" y1="114" x2="108" y2="114" stroke="#7DD3FC" stroke-width="2.5" stroke-linecap="round" />
+    <line x1="80" y1="122" x2="102" y2="122" stroke="#E0F2FE" stroke-width="2.5" stroke-linecap="round" />
+    <line x1="80" y1="130" x2="106" y2="130" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round" />
+    <line x1="80" y1="138" x2="94" y2="138" stroke="#E0F2FE" stroke-width="2.5" stroke-linecap="round" />
+  </g>
+  <g stroke="#38BDF8" stroke-width="1.5" fill="none" opacity="0.75">
+    <path d="M 124 112 H 150 L 158 104 H 178" />
+    <circle cx="178" cy="104" r="2" fill="#E0F2FE" />
+    <path d="M 124 124 H 164 L 172 132 H 180" />
+    <circle cx="180" cy="132" r="2" fill="#E0F2FE" />
+    <path d="M 124 136 H 146 L 154 144 H 170" />
+  </g>
+  <path d="M 46 102 C 46 95 51 90 58 90 H 112 L 124 102 H 194 C 201 102 206 107 206 114 V 178 C 206 186 199 192 191 192 H 61 C 53 192 46 186 46 178 Z" fill="url(#frontGlassGrad)" stroke="url(#glassEdgeGrad)" stroke-width="1.8" />
+  <path d="M 48 100 C 49 94 53 90 59 90 H 112 L 124 102 H 193" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-opacity="0.85" />
+  <g transform="translate(132, 136)">
+    <path d="M 12 10 L 34 32 L 12 54 H 26 L 48 32 L 26 10 Z" fill="#0F172A" transform="translate(3, 4)" opacity="0.8" />
+    <path d="M 12 10 L 34 32 L 12 54 H 26 L 48 32 L 26 10 Z" fill="url(#chevronFill)" stroke="url(#chevronStroke)" stroke-width="2" stroke-linejoin="round" />
+    <path d="M 19 14 L 37 32 L 19 50" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" />
+    <path d="M 42 10 L 64 32 L 42 54 H 56 L 78 32 L 56 10 Z" fill="#0F172A" transform="translate(3, 4)" opacity="0.8" />
+    <path d="M 42 10 L 64 32 L 42 54 H 56 L 78 32 L 56 10 Z" fill="url(#chevronFill)" stroke="url(#chevronStroke)" stroke-width="2" stroke-linejoin="round" />
+    <path d="M 49 14 L 67 32 L 49 50" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" />
+  </g>
+</svg>

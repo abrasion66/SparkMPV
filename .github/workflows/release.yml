@@ -23,7 +23,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build 4 release artifacts (generic & v3, raw & Arch pkg)
+      - name: Build 4 release artifacts (generic & v3, portable .tar.gz & Arch pkg)
         run: |
           chmod +x ./release
           useradd -m builder

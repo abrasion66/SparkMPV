@@ -3030,6 +3030,8 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
  "zbus",
 ]
 

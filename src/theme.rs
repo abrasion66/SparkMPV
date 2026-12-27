@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Theme, Vec2};
+use eframe::egui::{self, Color32, Theme};
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
@@ -53,6 +53,10 @@ pub fn theme_dir() -> PathBuf {
     }
     if PathBuf::from("theme").is_dir() {
         PathBuf::from("theme")
+    } else if PathBuf::from("src/theme").is_dir() {
+        PathBuf::from("src/theme")
+    } else if PathBuf::from("/usr/share/sparkmpv/theme").is_dir() {
+        PathBuf::from("/usr/share/sparkmpv/theme")
     } else {
         PathBuf::from("src/theme")
     }
@@ -183,39 +187,4 @@ pub fn setup_theme(ctx: &egui::Context) {
         s.visuals.widgets.inactive.bg_fill = bg_card();
         s.interaction.selectable_labels = false;
     });
-}
-
-pub fn render_panel_frame(
-    title: &str,
-    accent: Color32,
-    sel: bool,
-    ui: &mut egui::Ui,
-    add: impl FnOnce(&mut egui::Ui),
-) -> bool {
-    let r = egui::Frame::new()
-        .fill(ui.style().visuals.window_fill)
-        .stroke(Stroke::new(
-            if sel { 1.5 } else { 1.0 },
-            if sel { accent } else { border_inactive() },
-        ))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Vec2::new(10.0, 8.0))
-        .show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(title).size(12.5).strong().color(if sel {
-                    accent
-                } else {
-                    text_main()
-                }));
-            });
-            ui.add_space(4.0);
-            add(ui);
-        })
-        .response
-        .rect;
-    ui.input(|i| {
-        (!crate::menu::is_menu_blocking_clicks() && i.pointer.primary_clicked())
-            && i.pointer.interact_pos().map_or(false, |p| r.contains(p))
-    })
 }

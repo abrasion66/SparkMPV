@@ -5,14 +5,8 @@
 # Menus et en-tête
 File (f) = Fichier (f)
 Quit (q) = Quitter (q)
-UI Config (u) = Interface (u)
 Language (l) = Langue (l)
 Theme (t) = Thème (t)
-Layout (y) = Disposition (y)
-Font Size (s) = Taille de police (s)
-Video (v) = Vidéo (v)
-Audio (a) = Audio (a)
-Help (h) = Aide (h)
 About = À propos
 Close = Fermer
 Library = Bibliothèque
@@ -35,13 +29,9 @@ Remaining = Restant
 
 # Panneaux et contrôles de l'explorateur
 Playlist (p) = Liste de lecture (p)
-Directory (d) = Dossier (d)
-Video Player (v) = Lecteur vidéo (v)
-Media & Subtitles (s) = Médias et sous-titres (s)
 Clear (c) = Vider (c)
 Add Folder (a) = Ajouter un dossier (a)
 Similar = Similaires
-Parent Directory = Dossier parent
 Empty Folder = Dossier vide
 Files = Fichiers
 Drop here = Déposer ici
@@ -65,7 +55,6 @@ Audio = Audio
 Chapters = Chapitres
 Chapter = Chapitre
 Track = Piste
-Disabled = Désactivé
 None = Aucun
 Unknown = Inconnu
 Format = Format
@@ -82,7 +71,6 @@ Help (F1) = Aide (F1)
 Keyboard Shortcuts & Guide = Raccourcis clavier et guide
 Playback & Fullscreen = Lecture et plein écran
 Play / Pause = Lecture / Pause
-Expanded Window / Fullscreen = Grande fenêtre / Plein écran
 Fullscreen with overlay controls = Plein écran avec contrôles en superposition
 Seek -/+ (5 to 30 s, accelerates) = Avancer / reculer (5 à 30 s, accéléré)
 Volume ±5% (TV-style bar) = Volume ±5 % (barre style TV)
@@ -109,8 +97,6 @@ Real-time Spectrum, Waveform & Tuner = Spectre, forme d'onde et accordeur en tem
 
 # Dispositions
 Layout = Disposition
-Spark (2×2 Grid) = Spark (grille 2×2)
-Media Player Classic = Media Player Classic
 Playlist = Playlist
 Explorer = Explorateur
 Shuffle = Aléatoire
@@ -134,8 +120,6 @@ Add range = Ajouter une plage
 Clear = Vider
 Click + Add range, then use In / Out on each entry = Clique sur + Ajouter une plage, puis utilise In / Out sur chaque entrée
 Return to playback position = Revenir à la position de lecture
-Set start (defaults end to video end) = Définir le début (fin = fin de la vidéo par défaut)
-Set end (defaults start to video start) = Définir la fin (début = 00:00 par défaut)
 Add a new range starting at the current frame = Ajouter une nouvelle plage à partir de l'image actuelle
 Jump to start = Aller au début
 Audio/video signature ready = Signature audio/vidéo prête
@@ -147,7 +131,6 @@ Set end to current frame = Définir la fin sur l'image actuelle
 Shortcuts = Raccourcis
 Guide = Guide
 Close Skip editor / dialog / Exit Fullscreen = Fermer l'éditeur Skip / dialogue / Quitter le plein écran
-Drag files onto Playlist tab or button = Glisser des fichiers vers l'onglet ou le bouton Playlist
 Layouts & Fullscreen = Dispositions et plein écran
 Four layouts are available in Options → Layout: 2×2, Windowed, Overlay, and Fullscreen. = Quatre dispositions sont disponibles dans Options → Disposition : 2×2, Fenêtrée, Overlay et Plein écran.
 Cycle 2×2 → Windowed → Fullscreen = Boucler 2×2 → Fenêtrée → Plein écran
@@ -235,3 +218,11 @@ Confirm clear? = Confirmer tout effacer ?
 No next chapter = Aucun chapitre suivant
 No previous chapter = Aucun chapitre précédent
 No chapters = Aucun chapitre
+Speed +0.1 = Vitesse +0.1
+Reset speed (1.0x) = Réinitialiser la vitesse (1.0x)
+Speed -0.1 = Vitesse -0.1
+Add similar episodes or sequels = Ajouter des épisodes similaires ou suites
+← / → : frame = ← / → : image
+PiP = PiP
+Picture-in-Picture = Image dans l'image (PiP)
+Exit PiP = Quitter le PiP

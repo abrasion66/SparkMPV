@@ -1,4 +1,5 @@
 use crate::config::SavedTimestamp;
+use crate::lang::LangManager;
 use crate::{
     accent_cyan, accent_green, accent_purple, accent_red, bg_card, bg_dark, text_main, text_muted,
 };
@@ -246,42 +247,6 @@ impl ControlsPane {
         resp.clicked()
     }
 
-    /// Barre de progression visuelle avec jauge remplie et curseur positionné
-    pub fn draw_progress_bar(
-        ui: &mut egui::Ui,
-        width: f32,
-        pos: f64,
-        dur: f64,
-        is_playing: bool,
-    ) -> Option<f64> {
-        Self::draw_progress_bar_with_skips(ui, width, pos, dur, is_playing, &[], false, 0.0)
-    }
-
-    /// Barre de progression visuelle affichant également les plages Skip éventuelles.
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw_progress_bar_with_skips(
-        ui: &mut egui::Ui,
-        width: f32,
-        pos: f64,
-        dur: f64,
-        is_playing: bool,
-        skip_ranges: &[(f64, f64)],
-        skip_active: bool,
-        skip_dur: f64,
-    ) -> Option<f64> {
-        Self::draw_progress_bar_interactive(
-            ui,
-            width,
-            pos,
-            dur,
-            is_playing,
-            skip_ranges,
-            skip_active,
-            skip_dur,
-        )
-        .seek_to
-    }
-
     /// Barre de progression avec plages Skip et coordonnées de survol pour la miniature.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_progress_bar_interactive(
@@ -411,7 +376,7 @@ impl ControlsPane {
         ProgressBarOutput { seek_to, hover }
     }
 
-    pub fn draw_speed_control(ui: &mut egui::Ui, mpv: &Mpv, btn_bg: Color32) {
+    pub fn draw_speed_control(ui: &mut egui::Ui, mpv: &Mpv, btn_bg: Color32, lang: &LangManager) {
         let current_speed = mpv.get_property::<f64>("speed").unwrap_or(1.0);
         let display_speed = (current_speed * 10.0).round() / 10.0;
 
@@ -426,7 +391,7 @@ impl ControlsPane {
             if ui
                 .add_sized([20.0, 22.0], btn_plus)
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Speed +0.1")
+                .on_hover_text(lang.entry("Speed +0.1").label)
                 .clicked()
             {
                 let next = ((display_speed + 0.1).clamp(0.1, 4.0) * 10.0).round() / 10.0;
@@ -450,7 +415,7 @@ impl ControlsPane {
             if ui
                 .add_sized([38.0, 22.0], btn_reset)
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Reset speed (1.0x)")
+                .on_hover_text(lang.entry("Reset speed (1.0x)").label)
                 .clicked()
             {
                 let _ = mpv.set_property("speed", 1.0_f64);
@@ -464,7 +429,7 @@ impl ControlsPane {
             if ui
                 .add_sized([20.0, 22.0], btn_minus)
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Speed -0.1")
+                .on_hover_text(lang.entry("Speed -0.1").label)
                 .clicked()
             {
                 let next = ((display_speed - 0.1).clamp(0.1, 4.0) * 10.0).round() / 10.0;
@@ -487,6 +452,7 @@ impl ControlsPane {
         skip_dur: f64,
         hover_out: &mut Option<(f64, Pos2, Rect, f64)>,
         seek_out: &mut Option<f64>,
+        lang: &LangManager,
     ) -> Option<ControlAction> {
         let mut action = None;
         let btn_bg = bg_dark();
@@ -679,7 +645,7 @@ impl ControlsPane {
                                 let _ = mpv.set_property("volume", self.volume);
                             }
                             ui.add_space(6.0);
-                            Self::draw_speed_control(ui, mpv, btn_bg);
+                            Self::draw_speed_control(ui, mpv, btn_bg, lang);
                         });
                     });
                 });

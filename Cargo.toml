@@ -24,6 +24,8 @@ zbus = "5.19"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 raw-window-handle = "0.6"
 
 [profile.dev]

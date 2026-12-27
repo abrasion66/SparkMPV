@@ -1,0 +1,64 @@
+# Maintainer: FileMASTER Next Contributors
+pkgname=filemaster-next
+_crate=filemaster_next
+pkgver=0.2.0
+pkgrel=5
+pkgdesc="Gestionnaire de fichiers double panneau et d'archives ultra-rapide inspiré de FileMASTER"
+arch=('x86_64' 'aarch64')
+url="https://github.com"
+license=('MIT')
+install=filemaster-next.install
+depends=('qt6-base' 'gcc-libs' 'glibc' 'hicolor-icon-theme')
+makedepends=('rust' 'cargo')
+optdepends=(
+    '7zip: création et extraction des archives .7z multi-cœurs'
+    'unrar: lecture et extraction des archives .rar'
+    'xz: support des archives .tar.xz'
+    'kdialog: sélecteur de dossiers natif sous KDE Plasma'
+    'zenity: sélecteur de dossiers natif sous GTK / GNOME / COSMIC'
+)
+
+_src_root() {
+    if [ -f "$startdir/../../Cargo.toml" ]; then
+        cd "$startdir/../.." && pwd
+    else
+        echo "/mnt/DATAx2/GITHUB/FileMASTER_Next"
+    fi
+}
+
+build() {
+    cd "$(_src_root)"
+    unset CPPFLAGS CFLAGS CXXFLAGS LDFLAGS
+    export RUSTUP_TOOLCHAIN=stable
+    cargo build --release
+}
+
+package() {
+    local root="$(_src_root)"
+    install -Dm755 "$root/target/release/${_crate}" "$pkgdir/usr/bin/${_crate}"
+    install -Dm644 "$root/assets/filemaster-next-glass.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/filemaster-next.svg"
+    install -Dm644 "$root/README.md" "$pkgdir/usr/share/doc/${pkgname}/README.md"
+    install -dm755 "$pkgdir/usr/share/applications"
+    cat << 'EOF' > "$pkgdir/usr/share/applications/filemaster-next.desktop"
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=FileMASTER Next
+GenericName=Explorateur de fichiers
+Comment=Gestionnaire de fichiers double panneau et d'archives ultra-rapide inspiré de FileMASTER
+Exec=filemaster_next %U
+Icon=filemaster-next
+Terminal=false
+Categories=System;FileTools;FileManager;Archiving;
+MimeType=inode/directory;application/zip;application/x-tar;application/x-7z-compressed;application/vnd.rar;application/x-rar;application/x-rar-compressed;application/x-compressed-tar;application/x-bzip2-compressed-tar;application/x-bzip-compressed-tar;application/x-xz-compressed-tar;application/x-zstd-compressed-tar;application/gzip;application/x-gzip;application/x-bzip2;application/x-xz;application/zstd;application/x-lha;
+Keywords=file;manager;explorer;fichiers;explorateur;archive;zip;7z;rar;tar;dual;pane;
+StartupWMClass=filemaster_next
+StartupNotify=true
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=Nouvelle fenêtre
+Exec=filemaster_next
+EOF
+    chmod 644 "$pkgdir/usr/share/applications/filemaster-next.desktop"
+}

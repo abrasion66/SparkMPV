@@ -48,7 +48,15 @@ impl LangManager {
         if local.is_dir() {
             return local;
         }
-        PathBuf::from("src/language")
+        let src_local = PathBuf::from("src/language");
+        if src_local.is_dir() {
+            return src_local;
+        }
+        let sys = PathBuf::from("/usr/share/sparkmpv/language");
+        if sys.is_dir() {
+            return sys;
+        }
+        src_local
     }
 
     pub fn available_languages() -> Vec<String> {
@@ -78,10 +86,13 @@ impl LangManager {
         let trimmed = raw.trim();
         if trimmed.ends_with(41 as char) {
             if let Some(open_idx) = trimmed.rfind(40 as char) {
+                let before = &trimmed[..open_idx];
                 let inside = &trimmed[open_idx + 1..trimmed.len() - 1];
                 let mut chars = inside.chars();
-                if let (Some(ch), None) = (chars.next(), chars.next()) {
-                    let label = trimmed[..open_idx].trim_end().to_string();
+                if before.ends_with(char::is_whitespace)
+                    && let (Some(ch), None) = (chars.next(), chars.next())
+                {
+                    let label = before.trim_end().to_string();
                     return (label, Some(ch));
                 }
             }

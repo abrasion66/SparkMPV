@@ -1318,13 +1318,6 @@ impl SkipManager {
         self.scanning_file = None;
     }
 
-    pub fn is_scanning(&self, path: Option<&Path>) -> bool {
-        let Some(p) = path else {
-            return false;
-        };
-        self.scanning_file.as_deref() == Some(file_key(p).as_str())
-    }
-
     fn request_sig_capture(
         &mut self,
         path: &Path,
@@ -1900,10 +1893,6 @@ impl SkipManager {
         ranges
     }
 
-    pub fn has_ranges(&self, path: Option<&Path>) -> bool {
-        path.and_then(|p| self.find_bucket_readonly(p)).is_some()
-    }
-
     /// Returns a saved reference video duration for the matched skip rule (if any).
     pub fn reference_duration(&self, path: Option<&Path>) -> f64 {
         let Some(p) = path else {
@@ -2476,7 +2465,7 @@ impl SkipManager {
 
                             ui.add_space(6.0);
                             ui.label(
-                                RichText::new("← / → : frame")
+                                RichText::new(lang.entry("← / → : frame").label)
                                     .size(10.0)
                                     .color(text_muted())
                                     .monospace(),

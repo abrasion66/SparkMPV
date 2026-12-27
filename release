@@ -15,6 +15,7 @@ if [[ "$(id -u)" -eq 0 ]]; then
 fi
 
 command -v cargo >/dev/null || { echo "Error: cargo not found." >&2; exit 1; }
+command -v tar >/dev/null || { echo "Error: tar not found." >&2; exit 1; }
 command -v makepkg >/dev/null || { echo "Error: makepkg not found (Arch Linux required for .pkg.tar.zst)." >&2; exit 1; }
 
 VER="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
@@ -32,23 +33,55 @@ BUILDDIR="$(mktemp -d)"
 trap 'rm -rf "$BUILDDIR"' EXIT
 
 rm -rf "$OUT_DIR"
-mkdir -p "$OUT_DIR" "$BUILDDIR/generic" "$BUILDDIR/v3"
+mkdir -p "$OUT_DIR" "$BUILDDIR/generic" "$BUILDDIR/v3" "$BUILDDIR/stage"
 
-echo "==> [1/4] Generic raw binary (v$VER)"
-env -u RUSTFLAGS cargo build --release
-cp "target/release/sparkmpv" "$OUT_DIR/sparkmpv-${VER}-linux-x86_64"
-chmod 755 "$OUT_DIR/sparkmpv-${VER}-linux-x86_64"
+package_portable() {
+  local name="$1"
+  local bin_path="$2"
+  local stage="$BUILDDIR/stage/$name"
 
-echo "==> [2/4] x86-64-v3 raw binary (v$VER)"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  install -m755 "$bin_path" "$stage/sparkmpv"
+  if [[ -d "src/language" ]]; then
+    cp -r "src/language" "$stage/language"
+  fi
+  if [[ -d "src/theme" ]]; then
+    cp -r "src/theme" "$stage/theme"
+  fi
+  if [[ -d "assets" ]]; then
+    mkdir -p "$stage/assets"
+    if [[ -f "assets/sparkmpv.desktop" ]]; then
+      install -m644 "assets/sparkmpv.desktop" "$stage/assets/"
+    fi
+    if [[ -f "assets/sparkmpv.svg" ]]; then
+      install -m644 "assets/sparkmpv.svg" "$stage/assets/"
+    fi
+  fi
+  if [[ -f "README.md" ]]; then
+    install -m644 "README.md" "$stage/"
+  fi
+  if [[ -f "LICENSE" ]]; then
+    install -m644 "LICENSE" "$stage/"
+  fi
+
+  tar -czf "$OUT_DIR/${name}.tar.gz" -C "$BUILDDIR/stage" "$name"
+}
+
+echo "==> [1/4] Generic portable archive (v$VER)"
+env -u RUSTFLAGS cargo build --release --locked
+package_portable "sparkmpv-${VER}-linux-x86_64" "target/release/sparkmpv"
+
+echo "==> [2/4] x86-64-v3 portable archive (v$VER)"
 env RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release --locked
-cp "target/release/sparkmpv" "$OUT_DIR/sparkmpv-${VER}-linux-x86_64-v3"
-chmod 755 "$OUT_DIR/sparkmpv-${VER}-linux-x86_64-v3"
+package_portable "sparkmpv-${VER}-linux-x86_64-v3" "target/release/sparkmpv"
 
 echo "==> [3/4] Generic Arch Linux package (v$VER)"
 env -u SPARK_V3 -u RUSTFLAGS BUILDDIR="$BUILDDIR/generic" PKGDEST="$OUT_DIR" makepkg -fc
 
 echo "==> [4/4] x86-64-v3 Arch Linux package (v$VER)"
 env -u RUSTFLAGS SPARK_V3=1 BUILDDIR="$BUILDDIR/v3" PKGDEST="$OUT_DIR" makepkg -fc
+
 for f in "$OUT_DIR"/sparkmpv-v3-*-x86_64.pkg.tar.*; do
   [[ -e "$f" ]] || continue
   new_name="${f/sparkmpv-v3-/sparkmpv-}"

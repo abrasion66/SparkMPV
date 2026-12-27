@@ -4,6 +4,7 @@ use eframe::glow::HasContext;
 use libmpv2::Mpv;
 use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
 use std::ffi::{CStr, CString, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub type GetProcAddrArc = Arc<dyn for<'a> Fn(&'a CStr) -> *const c_void + Send + Sync>;
@@ -31,7 +32,14 @@ unsafe impl Sync for OwnedRenderContext {}
 pub struct PlayerPane {
     pub is_paused: bool,
     mpv: Arc<Mpv>,
-    render_ctx: Option<Arc<Mutex<OwnedRenderContext>>>,
+    get_proc_address: Option<GetProcAddrArc>,
+    egui_ctx: egui::Context,
+    render_ctx: Arc<Mutex<Option<OwnedRenderContext>>>,
+    render_suspend_req: Arc<AtomicBool>,
+    render_resume_req: Arc<AtomicBool>,
+    render_suspended: Arc<AtomicBool>,
+    vo_reload_req: Arc<AtomicBool>,
+    saved_vid: String,
     mire_tex: Option<TextureHandle>,
     tracker_data: Option<ModTrackerData>,
     cd_cover: Arc<Mutex<(String, Option<egui::ColorImage>)>>,
@@ -49,6 +57,81 @@ impl Drop for PlayerPane {
     }
 }
 
+/// Force libmpv's `vo_libmpv` to restore the video track and reconfigure its
+/// backend after a `RenderContext` swap without interrupting audio playback.
+pub(crate) fn kick_vo_after_ctx_swap(mpv: &Mpv, target_vid: &str, label: &str) {
+    let cur_vid = mpv
+        .get_property::<String>("vid")
+        .unwrap_or_else(|_| "?".to_string());
+    let vo = mpv.get_property::<String>("vo").unwrap_or_default();
+    let vw = mpv.get_property::<i64>("video-params/w").unwrap_or(0);
+    let vh = mpv.get_property::<i64>("video-params/h").unwrap_or(0);
+    let restore = if target_vid.is_empty() || target_vid == "no" {
+        "auto"
+    } else {
+        target_vid
+    };
+
+    if cur_vid == "no" || cur_vid == "?" {
+        let _ = mpv.set_property("vid", restore);
+    }
+    if mpv.command("video-reload", &[]).is_ok() {
+        eprintln!(
+            "[sparkmpv-{label}] vo kick: video-reload ok (vo={vo}, vid={cur_vid}->{restore}, {vw}x{vh})"
+        );
+    } else {
+        let _ = mpv.set_property("vid", "no");
+        let _ = mpv.set_property("vid", restore);
+        eprintln!(
+            "[sparkmpv-{label}] vo kick: vid cycle (vo={vo}, vid={cur_vid}->{restore}, {vw}x{vh})"
+        );
+    }
+}
+
+fn create_render_ctx(
+    mpv: &Arc<Mpv>,
+    get_proc_address: Option<&GetProcAddrArc>,
+    egui_ctx: &egui::Context,
+) -> Option<OwnedRenderContext> {
+    let get_proc_addr = get_proc_address?;
+    let ctx_egui = egui_ctx.clone();
+    let gpa: GetProcAddrArc = Arc::clone(get_proc_addr);
+
+    let mut mpv_gl = match mpv.create_render_context(vec![
+        RenderParam::ApiType(RenderParamApiType::OpenGl),
+        RenderParam::InitParams(OpenGLInitParams {
+            get_proc_address: |ctx: &GetProcAddrArc, name: &str| {
+                if let Ok(c_name) = CString::new(name) {
+                    (ctx)(&c_name) as *mut c_void
+                } else {
+                    std::ptr::null_mut()
+                }
+            },
+            ctx: gpa,
+        }),
+    ]) {
+        Ok(ctx) => ctx,
+        Err(e) => {
+            eprintln!("[sparkmpv] create_render_context failed: {e:?}");
+            return None;
+        }
+    };
+
+    mpv_gl.set_update_callback(move || {
+        ctx_egui.request_repaint();
+    });
+
+    let static_ctx: RenderContext<'static> = unsafe { std::mem::transmute(mpv_gl) };
+
+    Some(OwnedRenderContext {
+        _mpv: Arc::clone(mpv),
+        ctx: static_ctx,
+        fbo: None,
+        tex: None,
+        fbo_size: (0, 0),
+    })
+}
+
 impl PlayerPane {
     pub fn new(cc: &eframe::CreationContext<'_>, mpv: Arc<Mpv>) -> Self {
         Self::new_from_parts(cc.get_proc_address.clone(), cc.egui_ctx.clone(), mpv)
@@ -59,48 +142,19 @@ impl PlayerPane {
         egui_ctx: egui::Context,
         mpv: Arc<Mpv>,
     ) -> Self {
-        let mut render_ctx = None;
-        let mpv_for_render = Arc::clone(&mpv);
-
-        if let Some(get_proc_addr) = &get_proc_address {
-            let ctx_egui = egui_ctx;
-            let gpa: GetProcAddrArc = Arc::clone(get_proc_addr);
-
-            let mut mpv_gl = mpv
-                .create_render_context(vec![
-                    RenderParam::ApiType(RenderParamApiType::OpenGl),
-                    RenderParam::InitParams(OpenGLInitParams {
-                        get_proc_address: |ctx: &GetProcAddrArc, name: &str| {
-                            if let Ok(c_name) = CString::new(name) {
-                                (ctx)(&c_name) as *mut c_void
-                            } else {
-                                std::ptr::null_mut()
-                            }
-                        },
-                        ctx: gpa,
-                    }),
-                ])
-                .expect("Failed to initialize libmpv OpenGL context");
-
-            mpv_gl.set_update_callback(move || {
-                ctx_egui.request_repaint();
-            });
-
-            let static_ctx: RenderContext<'static> = unsafe { std::mem::transmute(mpv_gl) };
-
-            render_ctx = Some(Arc::new(Mutex::new(OwnedRenderContext {
-                _mpv: mpv_for_render,
-                ctx: static_ctx,
-                fbo: None,
-                tex: None,
-                fbo_size: (0, 0),
-            })));
-        }
+        let initial_ctx = create_render_ctx(&mpv, get_proc_address.as_ref(), &egui_ctx);
 
         Self {
             is_paused: false,
             mpv,
-            render_ctx,
+            get_proc_address,
+            egui_ctx,
+            render_ctx: Arc::new(Mutex::new(initial_ctx)),
+            render_suspend_req: Arc::new(AtomicBool::new(false)),
+            render_resume_req: Arc::new(AtomicBool::new(false)),
+            render_suspended: Arc::new(AtomicBool::new(false)),
+            vo_reload_req: Arc::new(AtomicBool::new(false)),
+            saved_vid: "auto".to_string(),
             mire_tex: None,
             tracker_data: None,
             cd_cover: Arc::new(Mutex::new((String::new(), None))),
@@ -113,13 +167,107 @@ impl PlayerPane {
         }
     }
 
-    pub fn paint_video_in_rect(&self, painter: &egui::Painter, rect: Rect) {
-        painter.ctx().request_repaint_after(std::time::Duration::from_millis(16));
-        painter.rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
-        let Some(r_ctx) = &self.render_ctx else {
+    /// Ask the next GL paint callback to free libmpv's OpenGL RenderContext
+    /// while the main OpenGL context is guaranteed current.
+    pub fn request_suspend_render_ctx(&mut self) {
+        if self.get_proc_address.is_none() {
             return;
+        }
+        self.render_resume_req.store(false, Ordering::Release);
+        if self.render_suspended.load(Ordering::Acquire) {
+            return;
+        }
+        self.render_suspend_req.store(true, Ordering::Release);
+        self.egui_ctx.request_repaint();
+    }
+
+    pub fn cancel_suspend_render_ctx(&mut self) {
+        self.render_suspend_req.store(false, Ordering::Release);
+        if self.render_suspended.load(Ordering::Acquire) {
+            self.request_resume_render_ctx();
+        }
+    }
+
+    /// Ask the next GL paint callback to recreate libmpv's OpenGL RenderContext
+    /// while the main OpenGL context is guaranteed current.
+    pub fn request_resume_render_ctx(&mut self) {
+        if self.get_proc_address.is_none() {
+            return;
+        }
+        self.render_suspend_req.store(false, Ordering::Release);
+        self.render_resume_req.store(true, Ordering::Release);
+        self.egui_ctx.request_repaint();
+    }
+
+    pub fn set_saved_vid(&mut self, vid: String) {
+        self.saved_vid = if vid.is_empty() || vid == "no" {
+            "auto".to_string()
+        } else {
+            vid
         };
-        let r_ctx_clone = Arc::clone(r_ctx);
+    }
+
+    pub fn saved_vid(&self) -> String {
+        self.saved_vid.clone()
+    }
+
+    pub fn is_render_suspended(&self) -> bool {
+        self.render_suspended.load(Ordering::Acquire)
+    }
+
+    pub fn paint_video_in_rect(&self, painter: &egui::Painter, rect: Rect) {
+        if self.vo_reload_req.swap(false, Ordering::AcqRel) {
+            kick_vo_after_ctx_swap(&self.mpv, &self.saved_vid, "main");
+        }
+        let suspended = self.render_suspended.load(Ordering::Acquire);
+        let resume_pending = self.render_resume_req.load(Ordering::Acquire);
+        let suspend_pending = self.render_suspend_req.load(Ordering::Acquire);
+        if suspended && !resume_pending && !suspend_pending {
+            painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(10, 12, 18));
+            let badge_col = crate::accent_cyan();
+            let badge = Rect::from_center_size(rect.center(), egui::Vec2::new(76.0, 34.0));
+            painter.rect_filled(
+                badge,
+                CornerRadius::same(6),
+                Color32::from_rgba_unmultiplied(badge_col.r(), badge_col.g(), badge_col.b(), 26),
+            );
+            painter.rect_stroke(
+                badge,
+                CornerRadius::same(6),
+                Stroke::new(
+                    1.0,
+                    Color32::from_rgba_unmultiplied(
+                        badge_col.r(),
+                        badge_col.g(),
+                        badge_col.b(),
+                        140,
+                    ),
+                ),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                "PiP",
+                egui::FontId::proportional(14.0),
+                badge_col,
+            );
+            return;
+        }
+
+        painter
+            .ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
+        painter.rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
+
+        let r_ctx_clone = Arc::clone(&self.render_ctx);
+        let suspend_req = Arc::clone(&self.render_suspend_req);
+        let resume_req = Arc::clone(&self.render_resume_req);
+        let suspended_flag = Arc::clone(&self.render_suspended);
+        let vo_reload_req = Arc::clone(&self.vo_reload_req);
+        let mpv_clone = Arc::clone(&self.mpv);
+        let gpa_clone = self.get_proc_address.clone();
+        let egui_ctx_clone = self.egui_ctx.clone();
 
         let callback = egui_glow::CallbackFn::new(move |info, gl_painter| {
             let gl = gl_painter.gl();
@@ -127,7 +275,47 @@ impl PlayerPane {
             let w = vp.width_px.max(1);
             let h = vp.height_px.max(1);
 
-            if let Ok(mut owned) = r_ctx_clone.lock() {
+            if let Ok(mut slot) = r_ctx_clone.lock() {
+                // Safe GL-current teardown before handing libmpv over to Wayland PiP
+                if suspend_req.swap(false, Ordering::AcqRel) {
+                    if let Some(mut owned) = slot.take() {
+                        unsafe {
+                            if let Some(old_fbo) = owned.fbo.take() {
+                                gl.delete_framebuffer(old_fbo);
+                            }
+                            if let Some(old_tex) = owned.tex.take() {
+                                gl.delete_texture(old_tex);
+                            }
+                        }
+                        drop(owned);
+                    }
+                    suspended_flag.store(true, Ordering::Release);
+                    egui_ctx_clone.request_repaint();
+                    return;
+                }
+
+                // Safe GL-current recreation after Wayland PiP releases libmpv
+                if resume_req.load(Ordering::Acquire) && slot.is_none() {
+                    if let Some(new_owned) =
+                        create_render_ctx(&mpv_clone, gpa_clone.as_ref(), &egui_ctx_clone)
+                    {
+                        *slot = Some(new_owned);
+                        resume_req.store(false, Ordering::Release);
+                        suspended_flag.store(false, Ordering::Release);
+                        vo_reload_req.store(true, Ordering::Release);
+                        egui_ctx_clone.request_repaint();
+                    } else {
+                        resume_req.store(false, Ordering::Release);
+                        return;
+                    }
+                } else if suspended_flag.load(Ordering::Acquire) {
+                    return;
+                }
+
+                let Some(owned) = slot.as_mut() else {
+                    return;
+                };
+
                 unsafe {
                     let prev_fbo = gl.get_parameter_i32(eframe::glow::DRAW_FRAMEBUFFER_BINDING);
                 let mut prev_vp = [0i32; 4];
@@ -368,12 +556,6 @@ impl PlayerPane {
         }
     }
 
-    pub fn paint_shaded_cube(&self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect) {
-        let paused = self.is_paused || self.mpv.get_property::<bool>("pause").unwrap_or(false) || self.mpv.get_property::<bool>("core-idle").unwrap_or(false);
-        let t = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
-        self.paint_shaded_cube_at(ctx, painter, rect, t, paused);
-    }
-
     fn paint_shaded_cube_at(&self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, t: f32, paused: bool) {
         let painter = painter.with_clip_rect(rect);
         let cube_col = crate::accent_cyan();
@@ -607,12 +789,6 @@ impl PlayerPane {
             painter.circle_filled(p, 1.8, cube_spec);
         }
         if !paused { ctx.request_repaint(); }
-    }
-
-    pub fn paint_tracker_sheet(&mut self, painter: &egui::Painter, rect: Rect) {
-        let Ok(cur_path) = self.mpv.get_property::<String>("path") else { return; };
-        let time_pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0) as f32;
-        self.paint_tracker_sheet_at(painter, rect, &cur_path, time_pos);
     }
 
     fn paint_tracker_sheet_at(&mut self, painter: &egui::Painter, rect: Rect, cur_path: &str, time_pos: f32) {
@@ -1089,18 +1265,24 @@ impl PlayerPane {
         let idle = self.mpv.get_property::<bool>("idle-active").unwrap_or(false)
             || self.mpv.get_property::<bool>("eof-reached").unwrap_or(false);
         let path_opt = if idle { None } else { self.mpv.get_property::<String>("path").ok() };
-        let ext_lower = path_opt
+        let (is_tracker, is_audio) = path_opt
             .as_deref()
-            .and_then(|p| std::path::Path::new(p).extension().and_then(|e| e.to_str()))
-            .map(|s| s.to_ascii_lowercase());
-        let is_tracker = ext_lower
-            .as_deref()
-            .is_some_and(|ext| matches!(ext, "mod" | "xm" | "it" | "s3m"));
-        let is_audio = ext_lower
-            .as_deref()
-            .is_some_and(|ext| matches!(ext, "mp3" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wav" | "wma" | "alac"));
+            .map(|p| classify_audio_or_tracker(std::path::Path::new(p)))
+            .unwrap_or((false, false));
+
+        if self.render_suspend_req.load(Ordering::Acquire)
+            || self.render_resume_req.load(Ordering::Acquire)
+            || self.render_suspended.load(Ordering::Acquire)
+        {
+            if is_tracker || is_audio {
+                self.vo_reload_req.store(false, Ordering::Release);
+            }
+            self.paint_video_in_rect(painter, rect);
+            return;
+        }
 
         if is_tracker || is_audio {
+            self.vo_reload_req.store(false, Ordering::Release);
             if self.last_vid_enabled != Some(false) {
                 let _ = self.mpv.set_property("vid", "no");
                 self.last_vid_enabled = Some(false);
@@ -1196,13 +1378,14 @@ impl PlayerPane {
 }
 
 
-struct ModTrackerData {
-    path: String,
+pub(crate) struct ModTrackerData {
+    pub(crate) path: String,
+    #[allow(dead_code)]
     instruments: Vec<String>,
-    timeline: Vec<(f32, usize, usize, Vec<String>)>,
+    pub(crate) timeline: Vec<(f32, usize, usize, Vec<String>)>,
 }
 
-fn trim_black_bars(img: image::DynamicImage) -> image::DynamicImage {
+pub(crate) fn trim_black_bars(img: image::DynamicImage) -> image::DynamicImage {
     let (w, h) = (img.width(), img.height());
     if w < 16 || h < 16 {
         return img;
@@ -1347,7 +1530,7 @@ fn tracker_channel_level(
     0.0
 }
 
-fn tracker_channel_vu(
+pub(crate) fn tracker_channel_vu(
     timeline: &[(f32, usize, usize, Vec<String>)],
     cur_idx: usize,
     ch: usize,
@@ -1391,7 +1574,7 @@ fn period_to_note(period: u16) -> &'static str {
     TABLE.iter().min_by_key(|(p, _)| (*p as i32 - period as i32).abs()).map(|(_, n)| *n).unwrap_or("???")
 }
 
-fn parse_mod_patterns(path: &str) -> Option<ModTrackerData> {
+pub(crate) fn parse_mod_patterns(path: &str) -> Option<ModTrackerData> {
     let data = std::fs::read(path).ok()?;
     if data.starts_with(b"Extended Module:") { return parse_xm(&data, path); }
     if data.len() >= 48 && &data[44..48] == b"SCRM" { return parse_s3m(&data, path); }
@@ -1733,4 +1916,21 @@ fn parse_it(data: &[u8], path: &str) -> Option<ModTrackerData> {
         }
     }
     Some(ModTrackerData { path: path.to_string(), instruments, timeline })
+}
+
+pub fn classify_audio_or_tracker(path: &std::path::Path) -> (bool, bool) {
+    let ext_lower = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    let is_tracker = ext_lower
+        .as_deref()
+        .is_some_and(|ext| matches!(ext, "mod" | "xm" | "it" | "s3m"));
+    let is_audio = ext_lower.as_deref().is_some_and(|ext| {
+        matches!(
+            ext,
+            "mp3" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wav" | "wma" | "alac"
+        )
+    });
+    (is_tracker, is_audio)
 }

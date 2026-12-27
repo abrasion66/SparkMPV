@@ -360,32 +360,6 @@ impl ExplorerPane {
         }
     }
 
-    pub fn all_media_files(&self) -> Vec<PathBuf> {
-        self.entries
-            .iter()
-            .filter(|e| !e.is_dir)
-            .map(|e| crate::detect::resolve_real_path(&e.path))
-            .collect()
-    }
-
-    pub fn longest_entry_name(&self, _playlist_items: &[PathBuf]) -> Option<String> {
-        self.entries
-            .iter()
-            .map(|e| {
-                if e.is_dir {
-                    if e.name == ".." {
-                        "[UP] ..".to_string()
-                    } else {
-                        format!("[DIR] {}", e.name)
-                    }
-                } else {
-                    let fmt = e.format_tag.as_deref().unwrap_or("...");
-                    format!("[{}] {}", fmt, e.name)
-                }
-            })
-            .max_by_key(|s| s.chars().count())
-    }
-
     fn select_single(&mut self, idx: usize) {
         self.selected_indices.clear();
         self.selected_indices.insert(idx);

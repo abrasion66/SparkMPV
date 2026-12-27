@@ -15,6 +15,7 @@ pub struct UnifiedBarOutcome {
     pub toggle_fullscreen: bool,
     pub toggle_playlist: bool,
     pub toggle_skip: bool,
+    pub toggle_pip: bool,
     pub dropped_on_playlist: bool,
     pub seeked_to: Option<f64>,
     pub skip_chapter_picked: Option<crate::skip::SkipChapterEntry>,
@@ -34,6 +35,11 @@ impl FullscreenControls {
             last_activity: Instant::now(),
             controls_visible: true,
         }
+    }
+
+    pub fn show(&mut self) {
+        self.last_activity = Instant::now();
+        self.controls_visible = true;
     }
 
     fn draw_exit_fullscreen_button(
@@ -157,6 +163,7 @@ impl FullscreenControls {
         skip_bypass: Option<(f64, f64)>,
         skip_active: bool,
         skip_open: bool,
+        pip_active: bool,
         skip_preview_dur: f64,
         lang: &LangManager,
     ) -> UnifiedBarOutcome {
@@ -165,6 +172,7 @@ impl FullscreenControls {
             toggle_fullscreen: false,
             toggle_playlist: false,
             toggle_skip: false,
+            toggle_pip: false,
             dropped_on_playlist: false,
             seeked_to: None,
             skip_chapter_picked: None,
@@ -447,7 +455,7 @@ impl FullscreenControls {
                     }
 
                     ui.add_space(6.0);
-                    ControlsPane::draw_speed_control(ui, mpv, btn_bg);
+                    ControlsPane::draw_speed_control(ui, mpv, btn_bg, lang);
 
                     ui.add_space(8.0);
                     ui.separator();
@@ -655,6 +663,40 @@ impl FullscreenControls {
                     {
                         outcome.toggle_skip = true;
                     }
+                    // Picture-in-Picture button (visually to the left of Skip ON/OFF)
+                    ui.add_space(4.0);
+                    let pip_fg = if pip_active {
+                        accent_cyan()
+                    } else {
+                        text_muted()
+                    };
+                    let pip_fill = if pip_active {
+                        accent_cyan().linear_multiply(0.24)
+                    } else {
+                        btn_bg
+                    };
+                    let mut pip_btn = egui::Button::new(
+                        RichText::new(lang.entry("PiP").label)
+                            .size(11.0)
+                            .color(pip_fg)
+                            .strong(),
+                    )
+                    .fill(pip_fill)
+                    .corner_radius(CornerRadius::same(4));
+                    if pip_active {
+                        pip_btn = pip_btn.stroke(Stroke::new(
+                            1.0_f32,
+                            accent_cyan().linear_multiply(0.65),
+                        ));
+                    }
+                    if ui
+                        .add_sized(Vec2::new(0.0, 24.0), pip_btn)
+                        .on_hover_text(lang.entry("Picture-in-Picture").label)
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        outcome.toggle_pip = true;
+                    }
                 });
             });
         });
@@ -681,6 +723,7 @@ impl FullscreenControls {
         skip_bypass: Option<(f64, f64)>,
         skip_active: bool,
         skip_open: bool,
+        pip_active: bool,
         skip_preview_dur: f64,
         lang: &LangManager,
     ) -> UnifiedBarOutcome {
@@ -735,6 +778,7 @@ impl FullscreenControls {
                 toggle_fullscreen: false,
                 toggle_playlist: false,
                 toggle_skip: false,
+                toggle_pip: false,
                 dropped_on_playlist: false,
                 seeked_to: None,
                 skip_chapter_picked: None,
@@ -750,6 +794,7 @@ impl FullscreenControls {
             toggle_fullscreen: false,
             toggle_playlist: false,
             toggle_skip: false,
+            toggle_pip: false,
             dropped_on_playlist: false,
             seeked_to: None,
             skip_chapter_picked: None,
@@ -784,6 +829,7 @@ impl FullscreenControls {
                             skip_bypass,
                             skip_active,
                             skip_open,
+                            pip_active,
                             skip_preview_dur,
                             lang,
                         );

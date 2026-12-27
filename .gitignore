@@ -1,8 +1,12 @@
 target/
+dist/
 **/*.rs.bk
 *.orig
+*.tar
+*.zip
 .DS_Store
 timestamps.sav
+
 # Arch Linux makepkg artifacts
 *.pkg.tar.*
 /pkg/

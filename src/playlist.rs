@@ -131,12 +131,6 @@ impl PlaylistPane {
             .unwrap_or("Unknown")
     }
 
-    pub fn longest_entry_name(&self) -> Option<&str> {
-        self.items
-            .iter()
-            .map(|p| Self::display_stem(p))
-            .max_by_key(|s| s.chars().count())
-    }
     fn push_undo(&mut self) {
         if !self.items.is_empty() {
             self.undo_stack.push((self.items.clone(), self.selected_idx, self.current_index));
@@ -286,7 +280,7 @@ impl PlaylistPane {
                     );
                     if ui
                         .add(sim_btn)
-                        .on_hover_text("Add similar episodes or sequels")
+                        .on_hover_text(lang.entry("Add similar episodes or sequels").label)
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                     {

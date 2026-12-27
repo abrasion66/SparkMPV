@@ -5,15 +5,15 @@ pkgver=1.0.0
 pkgrel=1
 pkgdesc="Fast, lightweight, keyboard-driven media player for Linux built with Rust, egui, and libmpv"
 arch=('x86_64')
-url="https://github.com"
+url="https://github.com/abrasion66/SparkMPV"
 license=('MIT')
-depends=('mpv' 'libgl' 'libxkbcommon')
+depends=('mpv' 'libgl' 'libxkbcommon' 'wayland')
 optdepends=(
     'pipewire-pulse: real-time audio VU meter capture'
     'pulseaudio-utils: alternative audio VU meter capture'
     'ffmpeg: automatic skip A/V fingerprinting and embedded album art extraction'
 )
-makedepends=('cargo')
+makedepends=('cargo' 'gcc')
 if [ -n "$_variant" ]; then
     provides=('sparkmpv')
     conflicts=('sparkmpv')
@@ -22,7 +22,6 @@ fi
 prepare() {
     mkdir -p "$srcdir/app"
     cp -r "$startdir/../Cargo.toml" "$startdir/../Cargo.lock" "$startdir/../build.rs" "$startdir/../src" "$startdir/../assets" "$srcdir/app/"
-    [ -d "$startdir/../language" ] && cp -r "$startdir/../language" "$srcdir/app/" || true
 }
 
 build() {
@@ -41,9 +40,10 @@ package() {
     if [ -d "src/language" ]; then
         install -d "$pkgdir/usr/share/sparkmpv/language"
         cp -r src/language/* "$pkgdir/usr/share/sparkmpv/language/"
-    elif [ -d "language" ]; then
-        install -d "$pkgdir/usr/share/sparkmpv/language"
-        cp -r language/* "$pkgdir/usr/share/sparkmpv/language/"
+    fi
+    if [ -d "src/theme" ]; then
+        install -d "$pkgdir/usr/share/sparkmpv/theme"
+        cp -r src/theme/* "$pkgdir/usr/share/sparkmpv/theme/"
     fi
 }
 

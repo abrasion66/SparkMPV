@@ -48,13 +48,6 @@ impl ExplorerSearch {
         self.scan_started = None;
     }
 
-    pub fn invalidate(&mut self) {
-        self.cached_dir = None;
-        self.cached_items.clear();
-        self.scan_rx = None;
-        self.scan_started = None;
-    }
-
     fn ensure_cache(&mut self, root: &Path) {
         if let Some(rx) = &self.scan_rx {
             if let Ok(items) = rx.try_recv() {

@@ -27,6 +27,8 @@ mod skip;
 mod vu_meter;
 #[cfg(target_os = "linux")]
 mod wayland_dnd;
+#[cfg(target_os = "linux")]
+mod wayland_pip;
 
 use config::AppConfig;
 use controls::{ControlAction, ControlsPane};
@@ -254,8 +256,17 @@ pub struct SparkPlayerApp {
     pending_dropped_files: Vec<PathBuf>,
     last_playlist_rect: Option<egui::Rect>,
     last_player_rect: Option<egui::Rect>,
+    pip_active: bool,
+    pip_prev_size: Option<Vec2>,
+    pip_return_layout: UiLayout,
+    pip_return_fs: bool,
+    fs_return_to_pip: bool,
     #[cfg(target_os = "linux")]
     wayland_dnd: Option<wayland_dnd::WaylandDnd>,
+    #[cfg(target_os = "linux")]
+    wayland_pip: Option<wayland_pip::WaylandPipSession>,
+    #[cfg(target_os = "linux")]
+    pip_pending_start: Option<(i32, i32, std::time::Instant)>,
 }
 
 impl SparkPlayerApp {
@@ -696,8 +707,17 @@ impl SparkPlayerApp {
             pending_dropped_files: Vec::new(),
             last_playlist_rect: None,
             last_player_rect: None,
+            pip_active: false,
+            pip_prev_size: None,
+            pip_return_layout: initial_layout,
+            pip_return_fs: false,
+            fs_return_to_pip: false,
             #[cfg(target_os = "linux")]
             wayland_dnd: None,
+            #[cfg(target_os = "linux")]
+            wayland_pip: None,
+            #[cfg(target_os = "linux")]
+            pip_pending_start: None,
         };
 
         if !cli.files.is_empty() {
@@ -731,47 +751,6 @@ impl SparkPlayerApp {
         }
 
         app
-    }
-
-    fn compute_left_col_width(&self, ctx: &egui::Context, total_width: f32) -> f32 {
-        let half_width = (total_width - 10.0) * 0.5;
-        let max_width = (total_width * 0.65).max(half_width);
-
-        let pl_longest = self.playlist.longest_entry_name();
-        let ex_longest = self.explorer.longest_entry_name(&self.playlist.items);
-
-        let has_any_ts = self
-            .playlist
-            .items
-            .iter()
-            .any(|p| self.config.get_timestamp(p).is_some());
-
-        let (pl_px, ex_px) = ctx.fonts_mut(|f| {
-            let font = egui::FontId::proportional(13.0);
-            let p_w = if let Some(name) = pl_longest {
-                f.layout_no_wrap(name.to_string(), font.clone(), text_main())
-                    .size()
-                    .x
-            } else {
-                0.0
-            };
-            let e_w = if let Some(name) = ex_longest {
-                f.layout_no_wrap(name, font, text_main()).size().x
-            } else {
-                0.0
-            };
-            (p_w, e_w)
-        });
-
-        let pl_extra = if has_any_ts { 155.0 } else { 85.0 };
-        let ex_extra = 75.0;
-
-        let needed = (pl_px + pl_extra).max(ex_px + ex_extra);
-        if needed <= half_width {
-            half_width
-        } else {
-            needed.min(max_width)
-        }
     }
 
     fn add_files_to_playlist(&mut self, paths: Vec<PathBuf>) {
@@ -1287,21 +1266,25 @@ impl SparkPlayerApp {
             MenuAction::SetGrid => {
                 self.menu.layout = UiLayout::SparkGrid;
                 self.menu.layout.save();
+                self.fs_return_to_pip = false;
                 self.fs_overlay.set_active(ctx, false);
                 self.fullscreen.set_mode(ctx, ViewMode::Normal);
             }
             MenuAction::SetWindowed => {
                 self.menu.layout = UiLayout::Classic;
                 self.menu.layout.save();
+                self.fs_return_to_pip = false;
                 self.fs_overlay.set_active(ctx, false);
                 self.fullscreen.set_mode(ctx, ViewMode::Normal);
             }
             MenuAction::SetOverlay => {
                 self.menu.layout = UiLayout::SparkGrid;
+                self.fs_return_to_pip = false;
                 self.fullscreen.set_mode(ctx, ViewMode::Normal);
                 self.fs_overlay.set_active(ctx, true);
             }
             MenuAction::SetFullscreen => {
+                self.fs_return_to_pip = false;
                 self.fs_return_layout = self.menu.layout;
                 self.fs_overlay.set_active(ctx, false);
                 self.fullscreen.set_mode(ctx, ViewMode::Fullscreen);
@@ -1820,6 +1803,7 @@ impl SparkPlayerApp {
                 self.menu.layout = UiLayout::Classic;
                 self.menu.layout.save();
                 self.fs_return_layout = UiLayout::Classic;
+                self.fs_return_to_pip = false;
                 self.fs_overlay.set_active(ctx, false);
                 self.fullscreen.set_mode(ctx, ViewMode::Normal);
             }
@@ -1829,9 +1813,9 @@ impl SparkPlayerApp {
         if double_clicked {
             self.pending_video_click_at = None;
             if in_fullscreen_view {
-                self.menu.layout = self.fs_return_layout;
-                self.fullscreen.set_mode(ctx, ViewMode::Normal);
+                self.exit_fullscreen_smart(ctx);
             } else {
+                self.fs_return_to_pip = false;
                 self.fs_return_layout = return_layout;
                 self.fs_overlay.set_active(ctx, false);
                 self.fullscreen.set_mode(ctx, ViewMode::Fullscreen);
@@ -1841,6 +1825,353 @@ impl SparkPlayerApp {
         if clicked {
             self.pending_video_click_at = Some(std::time::Instant::now());
             ctx.request_repaint_after(std::time::Duration::from_millis(270));
+        }
+    }
+
+    fn is_pip_any(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.wayland_pip.is_some() || self.pip_pending_start.is_some() {
+            return true;
+        }
+        self.pip_active
+    }
+
+    fn enter_pip_fallback(&mut self, ctx: &egui::Context, pip_w: f32, pip_h: f32) {
+        self.pip_return_fs = self.fullscreen.mode != ViewMode::Normal;
+        self.pip_return_layout = if self.pip_return_fs {
+            self.fs_return_layout
+        } else {
+            self.menu.layout
+        };
+        if !self.pip_return_fs {
+            self.pip_prev_size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
+        }
+        self.fs_overlay.set_active(ctx, false);
+        self.fullscreen.set_mode(ctx, ViewMode::Normal);
+        self.pip_active = true;
+
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(
+            "Picture-in-Picture".to_string(),
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::AlwaysOnTop,
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(240.0, 135.0)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(pip_w, pip_h)));
+    }
+
+    fn enter_pip(&mut self, ctx: &egui::Context) {
+        self.fs_return_to_pip = false;
+        if self.is_pip_any() {
+            self.exit_pip(ctx);
+            return;
+        }
+        if self.skip.open {
+            let cur = self.current_media_path();
+            self.skip
+                .close(cur.as_deref(), &self.mpv, &mut self.player.is_paused);
+        }
+
+        let (is_tracker, is_audio) = self
+            .current_media_path()
+            .as_deref()
+            .map(player::classify_audio_or_tracker)
+            .unwrap_or((false, false));
+        let w = self.mpv.get_property::<i64>("video-params/w").unwrap_or(0);
+        let h = self.mpv.get_property::<i64>("video-params/h").unwrap_or(0);
+        let (pip_w, pip_h) = if is_tracker {
+            (420.0_f32, 340.0_f32)
+        } else if is_audio {
+            (320.0_f32, 320.0_f32)
+        } else {
+            let pw = 420.0_f32;
+            let ph = if w > 0 && h > 0 {
+                (pw * (h as f32 / w as f32)).clamp(180.0, 360.0)
+            } else {
+                236.0
+            };
+            (pw, ph)
+        };
+
+        // Native Wayland Layer::Overlay PiP (Umbriel, Niri, Hyprland, Sway, KDE KWin, River, LabWC, Wayfire)
+        // Used for video, CD (audio), AND tracker so the PiP always floats freely and is never tiled.
+        // Wait 1 GL paint frame so libmpv's main RenderContext is freed with the OpenGL context current.
+        #[cfg(target_os = "linux")]
+        if wayland_pip::has_layer_shell() && (is_tracker || is_audio || (w > 0 && h > 0)) {
+            let cur_vid = if is_tracker || is_audio {
+                "auto".to_string()
+            } else {
+                self.mpv
+                    .get_property::<String>("vid")
+                    .unwrap_or_else(|_| "auto".to_string())
+            };
+            self.player.set_saved_vid(cur_vid);
+            self.player.request_suspend_render_ctx();
+            self.pip_pending_start = Some((pip_w as i32, pip_h as i32, std::time::Instant::now()));
+            ctx.request_repaint();
+            return;
+        }
+
+        // Fallback for GNOME Mutter / X11 / XWayland
+        self.enter_pip_fallback(ctx, pip_w, pip_h);
+    }
+
+    fn exit_pip(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "linux")]
+        {
+            if self.pip_pending_start.take().is_some() {
+                self.player.cancel_suspend_render_ctx();
+                ctx.request_repaint();
+                return;
+            }
+            if let Some(session) = self.wayland_pip.take() {
+                session.stop_and_join();
+                if let Ok(v) = self.mpv.get_property::<f64>("volume") {
+                    let muted = self.mpv.get_property::<bool>("mute").unwrap_or(false);
+                    self.controls.volume = if muted { 0.0 } else { v.clamp(0.0, 100.0) };
+                    if v > 0.0 {
+                        self.controls.prev_volume = v.clamp(0.0, 100.0);
+                    }
+                }
+                self.player.request_resume_render_ctx();
+                ctx.request_repaint();
+                return;
+            }
+        }
+        if !self.pip_active {
+            return;
+        }
+        self.pip_active = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title("SPARK-MPV".to_string()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::Normal,
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(840.0, 520.0)));
+        let restore = self.pip_prev_size.take().unwrap_or(Vec2::new(1280.0, 760.0));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
+            restore.x.max(840.0),
+            restore.y.max(520.0),
+        )));
+        self.menu.layout = self.pip_return_layout;
+        if self.pip_return_fs {
+            self.fs_return_layout = self.pip_return_layout;
+            self.fullscreen.set_mode(ctx, ViewMode::Fullscreen);
+        }
+    }
+
+    fn exit_fullscreen_smart(&mut self, ctx: &egui::Context) {
+        let return_to_pip = self.fs_return_to_pip;
+        self.fs_return_to_pip = false;
+        self.menu.layout = self.fs_return_layout;
+        self.fullscreen.set_mode(ctx, ViewMode::Normal);
+        if return_to_pip {
+            self.enter_pip(ctx);
+        }
+    }
+
+    fn exit_pip_to_fullscreen(&mut self, ctx: &egui::Context) {
+        if self.fullscreen.mode == ViewMode::Normal {
+            self.fs_return_layout = self.menu.layout;
+        }
+        self.exit_pip(ctx);
+        self.fs_return_to_pip = true;
+        self.fs_overlay.set_active(ctx, false);
+        self.fullscreen.set_mode(ctx, ViewMode::Fullscreen);
+        self.fs_controls.show();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    fn render_pip_ui(&mut self, ui: &mut egui::Ui, is_playing: bool) {
+        let preview_path = self.bar_preview_path();
+        let skip_ranges = self.skip.effective_ranges(preview_path.as_deref());
+        let skip_preview_dur = self.skip_preview_duration(preview_path.as_deref(), &skip_ranges);
+        let mut exit_req = false;
+        let mut exit_to_fs = false;
+        let mut toggle_pause_req = false;
+        let mut seek_req: Option<f64> = None;
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(0.0))
+            .show(ui, |ui| {
+                let rect = ui.max_rect();
+                self.last_player_rect = Some(rect);
+                let video_resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+
+                if is_playing {
+                    self.player.paint_playback(ui.ctx(), ui.painter(), rect);
+                } else {
+                    self.player.paint_mire(ui.ctx(), ui.painter(), rect);
+                }
+
+                let hovered = ui
+                    .input(|i| i.pointer.hover_pos())
+                    .is_some_and(|p| rect.contains(p));
+                let mut over_controls = false;
+
+                if hovered {
+                    let top_bar_rect = egui::Rect::from_min_max(
+                        egui::Pos2::new(rect.right() - 146.0, rect.top() + 6.0),
+                        egui::Pos2::new(rect.right() - 6.0, rect.top() + 34.0),
+                    );
+                    let bot_bar_rect = egui::Rect::from_min_max(
+                        egui::Pos2::new(rect.left() + 8.0, rect.bottom() - 36.0),
+                        egui::Pos2::new(rect.right() - 8.0, rect.bottom() - 6.0),
+                    );
+                    if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
+                        over_controls = top_bar_rect.contains(p) || bot_bar_rect.contains(p);
+                    }
+
+                    egui::Area::new(egui::Id::unique("pip_top_controls"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(top_bar_rect.min)
+                        .show(ui.ctx(), |ui| {
+                            ui.set_min_size(top_bar_rect.size());
+                            ui.set_max_size(top_bar_rect.size());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let btn = egui::Button::new(
+                                        egui::RichText::new(self.lang.entry("Exit PiP").label)
+                                            .size(11.0)
+                                            .color(text_main())
+                                            .strong(),
+                                    )
+                                    .fill(Color32::from_rgba_unmultiplied(18, 20, 30, 215))
+                                    .stroke(egui::Stroke::new(
+                                        1.0,
+                                        accent_cyan().linear_multiply(0.55),
+                                    ))
+                                    .corner_radius(egui::CornerRadius::same(4));
+                                    if ui
+                                        .add_sized([0.0, 24.0], btn)
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        exit_req = true;
+                                    }
+                                },
+                            );
+                        });
+
+                    egui::Area::new(egui::Id::unique("pip_bottom_controls"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(bot_bar_rect.min)
+                        .show(ui.ctx(), |ui| {
+                            ui.set_min_size(bot_bar_rect.size());
+                            ui.set_max_size(bot_bar_rect.size());
+                            egui::Frame::new()
+                                .fill(Color32::from_rgba_unmultiplied(18, 20, 30, 215))
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    accent_cyan().linear_multiply(0.45),
+                                ))
+                                .inner_margin(Vec2::new(6.0, 3.0))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let (play_icon, play_bg) =
+                                            if is_playing && !self.player.is_paused {
+                                                (
+                                                    controls::TransportIcon::Pause,
+                                                    accent_purple(),
+                                                )
+                                            } else {
+                                                (controls::TransportIcon::Play, accent_green())
+                                            };
+                                        if ControlsPane::draw_transport_button(
+                                            ui,
+                                            Vec2::new(24.0, 20.0),
+                                            play_icon,
+                                            play_bg,
+                                            bg_dark(),
+                                        ) {
+                                            toggle_pause_req = true;
+                                        }
+
+                                        let pos: f64 =
+                                            self.mpv.get_property("time-pos").unwrap_or(0.0);
+                                        let dur: f64 =
+                                            self.mpv.get_property("duration").unwrap_or(0.0);
+                                        let bar_w = (ui.available_width() - 34.0).max(40.0);
+                                        let pb_out = ControlsPane::draw_progress_bar_interactive(
+                                            ui,
+                                            bar_w,
+                                            pos,
+                                            dur,
+                                            is_playing,
+                                            &skip_ranges,
+                                            self.skip.active,
+                                            skip_preview_dur,
+                                        );
+                                        if let Some(np) = pb_out.seek_to {
+                                            seek_req = Some(np);
+                                        }
+
+                                        let is_muted = self.controls.volume <= 0.01;
+                                        let spk_col = if is_muted {
+                                            accent_red()
+                                        } else {
+                                            accent_cyan()
+                                        };
+                                        if ControlsPane::draw_transport_button(
+                                            ui,
+                                            Vec2::new(22.0, 20.0),
+                                            controls::TransportIcon::Speaker { muted: is_muted },
+                                            bg_dark(),
+                                            spk_col,
+                                        ) {
+                                            if is_muted {
+                                                self.controls.volume =
+                                                    if self.controls.prev_volume > 1.0 {
+                                                        self.controls.prev_volume
+                                                    } else {
+                                                        80.0
+                                                    };
+                                                let _ = self.mpv.set_property("mute", false);
+                                            } else {
+                                                self.controls.prev_volume = self.controls.volume;
+                                                self.controls.volume = 0.0;
+                                                let _ = self.mpv.set_property("mute", true);
+                                            }
+                                            let _ = self
+                                                .mpv
+                                                .set_property("volume", self.controls.volume);
+                                        }
+                                    });
+                                });
+                        });
+                }
+
+                if !over_controls {
+                    if video_resp.drag_started_by(egui::PointerButton::Primary) {
+                        self.pending_video_click_at = None;
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    } else if video_resp.double_clicked() {
+                        self.pending_video_click_at = None;
+                        exit_to_fs = true;
+                    } else if video_resp.clicked_by(egui::PointerButton::Primary) {
+                        self.pending_video_click_at = Some(std::time::Instant::now());
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(270));
+                    }
+                }
+
+                self.paint_video_osd(ui.ctx(), rect);
+            });
+
+        if let Some(np) = seek_req {
+            self.on_manual_seek(np, &skip_ranges);
+        }
+        if toggle_pause_req {
+            self.handle_control_action(ControlAction::TogglePause);
+        }
+        if exit_to_fs {
+            self.exit_pip_to_fullscreen(ui.ctx());
+        } else if exit_req {
+            self.exit_pip(ui.ctx());
         }
     }
 
@@ -1895,6 +2226,13 @@ impl SparkPlayerApp {
     }
 
     fn quit_app(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "linux")]
+        {
+            self.pip_pending_start = None;
+            if let Some(session) = self.wayland_pip.take() {
+                session.stop_and_join();
+            }
+        }
         self.inhibitor.set_active(false);
         let _ = self.mpv.command("stop", &[]);
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2191,8 +2529,17 @@ impl SparkPlayerApp {
             }
         }
 
+        if self.pip_active {
+            let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+            if esc {
+                self.exit_pip(ui.ctx());
+                return;
+            }
+        }
+
         self.fs_overlay.handle_keyboard(ui);
-        if !self.fs_overlay.active
+        if !self.pip_active
+            && !self.fs_overlay.active
             && !self.skip.open
             && !self.explorer.search.active
             && !self.explorer.is_renaming()
@@ -2200,12 +2547,12 @@ impl SparkPlayerApp {
         {
             match key_act {
                 FullscreenKeyAction::ExitFullscreen => {
-                    self.menu.layout = self.fs_return_layout;
-                    self.fullscreen.set_mode(ui.ctx(), ViewMode::Normal);
+                    self.exit_fullscreen_smart(ui.ctx());
                 }
                 FullscreenKeyAction::CycleNext => {
                     if self.fullscreen.is_fullscreen() {
                         // Fullscreen -> 2×2
+                        self.fs_return_to_pip = false;
                         self.menu.layout = UiLayout::SparkGrid;
                         self.menu.layout.save();
                         self.fs_return_layout = UiLayout::SparkGrid;
@@ -2216,6 +2563,7 @@ impl SparkPlayerApp {
                         self.menu.layout.save();
                     } else {
                         // Windowed (Classic) -> Fullscreen
+                        self.fs_return_to_pip = false;
                         self.fs_return_layout = UiLayout::Classic;
                         self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
                     }
@@ -2241,9 +2589,10 @@ impl SparkPlayerApp {
             });
         }
 
-        if in_expanded_view {
+        let pip_active_any = self.is_pip_any();
+        if in_expanded_view || pip_active_any {
             let pl_overlay_active =
-                self.pl_overlay.visible && self.fs_controls.controls_visible;
+                !pip_active_any && self.pl_overlay.visible && self.fs_controls.controls_visible;
             if pl_overlay_active && !self.pl_overlay.show_explorer {
                 let act = ui.input_mut(|i| {
                     if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
@@ -2361,7 +2710,12 @@ impl SparkPlayerApp {
                 }
 
                 if vol_delta != 0.0 {
-                    let new_vol = (self.controls.volume + vol_delta).clamp(0.0, 100.0).round();
+                    let base_vol = if pip_active_any {
+                        self.mpv.get_property::<f64>("volume").unwrap_or(self.controls.volume)
+                    } else {
+                        self.controls.volume
+                    };
+                    let new_vol = (base_vol + vol_delta).clamp(0.0, 100.0).round();
                     self.controls.volume = new_vol;
                     if new_vol > 0.0 {
                         self.controls.prev_volume = new_vol;
@@ -2866,6 +3220,7 @@ impl SparkPlayerApp {
                     .inner_margin(Vec2::new(12.0, 6.0)),
             )
             .show(ui, |ui| {
+                let pip_any = self.is_pip_any();
                 bar_outcome = Some(FullscreenControls::draw_unified_bar(
                     ui,
                     &self.mpv,
@@ -2881,6 +3236,7 @@ impl SparkPlayerApp {
                     self.skip.bypass_range(),
                     self.skip.active,
                     self.skip.open,
+                    pip_any,
                     skip_preview_dur,
                     &self.lang,
                 ));
@@ -2930,7 +3286,11 @@ impl SparkPlayerApp {
                 self.skip
                     .toggle_open(current_path.as_deref(), &self.mpv, &mut self.player.is_paused);
             }
+            if outcome.toggle_pip {
+                self.enter_pip(ui.ctx());
+            }
             if outcome.toggle_fullscreen {
+                self.fs_return_to_pip = false;
                 self.fs_return_layout = UiLayout::Classic;
                 self.fullscreen.set_mode(ui.ctx(), ViewMode::Fullscreen);
             }
@@ -3099,6 +3459,13 @@ impl SparkPlayerApp {
 
 impl Drop for SparkPlayerApp {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.pip_pending_start = None;
+            if let Some(session) = self.wayland_pip.take() {
+                session.stop_and_join();
+            }
+        }
         self.inhibitor.set_active(false);
         let _ = self.sync_bg_playlist_state(None);
         if let Ok(mut state) = self.bg_playlist.lock() {
@@ -3165,7 +3532,7 @@ impl SparkPlayerApp {
         ctx.request_repaint();
     }
 
-    fn handle_external_file_drop(&mut self, ctx: &egui::Context, win_rect: egui::Rect) {
+    fn handle_external_file_drop(&mut self, ctx: &egui::Context, _win_rect: egui::Rect) {
         let mut files = std::mem::take(&mut self.pending_dropped_files);
         let (dropped, mut hovered_count, mut drop_pos) = ctx.input(|i| {
             (
@@ -3279,6 +3646,48 @@ impl eframe::App for SparkPlayerApp {
         self.handle_external_file_drop(ui.ctx(), ui.max_rect());
         #[cfg(target_os = "linux")]
         if self.wayland_dnd.is_some() { ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)); }
+        #[cfg(target_os = "linux")]
+        if let Some((pw, ph, started_at)) = self.pip_pending_start {
+            if self.player.is_render_suspended() {
+                self.pip_pending_start = None;
+                if let Some(session) = wayland_pip::WaylandPipSession::start(
+                    Arc::clone(&self.mpv),
+                    ui.ctx().clone(),
+                    pw,
+                    ph,
+                    self.player.saved_vid(),
+                ) {
+                    self.wayland_pip = Some(session);
+                } else {
+                    eprintln!("[sparkmpv-pip] WaylandPipSession::start failed, falling back to egui PiP");
+                    self.player.request_resume_render_ctx();
+                    self.enter_pip_fallback(ui.ctx(), pw as f32, ph as f32);
+                }
+            } else if started_at.elapsed().as_millis() > 500 {
+                eprintln!("[sparkmpv-pip] render suspend timed out (>500ms), falling back to egui PiP");
+                self.pip_pending_start = None;
+                self.player.cancel_suspend_render_ctx();
+                self.enter_pip_fallback(ui.ctx(), pw as f32, ph as f32);
+            } else {
+                ui.ctx().request_repaint();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if self.wayland_pip.is_some() {
+            if self.wayland_pip.as_ref().is_some_and(|s| s.is_closed()) {
+                let to_fs = self
+                    .wayland_pip
+                    .as_ref()
+                    .is_some_and(|s| s.wants_fullscreen());
+                if to_fs {
+                    self.exit_pip_to_fullscreen(ui.ctx());
+                } else {
+                    self.exit_pip(ui.ctx());
+                }
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
         self.last_playlist_rect = None;
         self.last_player_rect = None;
         self.handle_mpris_commands(ui);
@@ -3337,6 +3746,10 @@ impl eframe::App for SparkPlayerApp {
             .ui(ui.ctx(), ui.max_rect(), &mut self.config, &mut self.skip, &self.lang)
         {
             self.push_bg_playlist_state(false);
+        }
+        if self.pip_active {
+            self.render_pip_ui(ui, is_playing);
+            return;
         }
         if self.fullscreen.mode != ViewMode::Normal {
             let preview_path = self.bar_preview_path();
@@ -3397,6 +3810,7 @@ impl eframe::App for SparkPlayerApp {
                     }
 
                     let is_dragging_files = !self.explorer.dragged_files.is_empty();
+                    let pip_any = self.is_pip_any();
                     let outcome = self.fs_controls.ui(
                         ui,
                         screen_rect,
@@ -3413,6 +3827,7 @@ impl eframe::App for SparkPlayerApp {
                         self.skip.bypass_range(),
                         self.skip.active,
                         self.skip.open,
+                        pip_any,
                         skip_preview_dur,
                         &self.lang,
                     );
@@ -3464,9 +3879,11 @@ impl eframe::App for SparkPlayerApp {
                             &mut self.player.is_paused,
                         );
                     }
+                    if outcome.toggle_pip {
+                        self.enter_pip(ui.ctx());
+                    }
                     if outcome.toggle_fullscreen {
-                        self.menu.layout = self.fs_return_layout;
-                        self.fullscreen.set_mode(ui.ctx(), ViewMode::Normal);
+                        self.exit_fullscreen_smart(ui.ctx());
                     } else {
                         self.handle_video_interaction(
                             ui.ctx(),
@@ -3780,6 +4197,7 @@ impl eframe::App for SparkPlayerApp {
                                 skip_preview_dur,
                                 &mut grid_hover,
                                 &mut grid_seek,
+                                &self.lang,
                             ) {
                                 self.handle_control_action(act);
                             }
